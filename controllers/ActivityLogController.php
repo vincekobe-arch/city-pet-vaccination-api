@@ -6,13 +6,14 @@ require_once __DIR__ . '/../middleware/Auth.php';
 /**
  * ActivityLogController
  * Read-only activity log built from existing tables.
- * Shows records (vaccination, deworming, sterilization, microchip) and
- * scheduled events added by City Vet admins and private clinics,
- * including who added them and when.
+ * Shows records (vaccination, deworming, sterilization, microchip, walk-ins),
+ * scheduled events, and system logs (logins, lockouts, account changes,
+ * password resets) by City Vet admins and private clinics,
+ * including who did them and when.
  *
  * GET /activity-logs
- *   ?role=admin|clinic        (optional)
- *   ?category=record|event    (optional)
+ *   ?role=admin|clinic               (optional)
+ *   ?category=record|event|system    (optional)
  *   ?date_from=YYYY-MM-DD     (optional, based on date added)
  *   ?date_to=YYYY-MM-DD       (optional)
  *   ?search=text              (optional)
@@ -62,7 +63,7 @@ class ActivityLogController {
 
             // Filter: records or events
             $category = $_GET['category'] ?? '';
-            if ($category === 'record' || $category === 'event') {
+            if (in_array($category, ['record', 'event', 'system'], true)) {
                 $query .= " AND l.category = :category";
                 $params[':category'] = $category;
             }
@@ -84,9 +85,12 @@ class ActivityLogController {
                              OR l.item_name LIKE :s3
                              OR l.pet_name LIKE :s4
                              OR l.registration_number LIKE :s5
-                             OR l.owner_name LIKE :s6)";
+                             OR l.owner_name LIKE :s6
+                             OR l.details LIKE :s7
+                             OR l.action LIKE :s8
+                             OR u.username LIKE :s9)";
                 $term = '%' . $_GET['search'] . '%';
-                for ($i = 1; $i <= 6; $i++) {
+                for ($i = 1; $i <= 9; $i++) {
                     $params[":s$i"] = $term;
                 }
             }
@@ -134,7 +138,8 @@ class ActivityLogController {
                 vr.vaccination_date AS activity_date,
                 NULL AS start_time, NULL AS end_time, NULL AS location,
                 CASE WHEN vr.deleted_at IS NULL THEN 'active' ELSE 'archived' END AS status,
-                vr.administered_by AS performed_by, vr.created_at
+                vr.administered_by AS performed_by, vr.created_at,
+                NULL AS details
             FROM vaccination_records vr
             JOIN pets p ON p.id = vr.pet_id
             LEFT JOIN pet_owners po ON po.id = p.owner_id
@@ -153,7 +158,7 @@ class ActivityLogController {
                 dr.deworming_date,
                 NULL, NULL, NULL,
                 CASE WHEN dr.deleted_at IS NULL THEN 'active' ELSE 'archived' END,
-                dr.administered_by, dr.created_at
+                dr.administered_by, dr.created_at, NULL
             FROM deworming_records dr
             JOIN pets p ON p.id = dr.pet_id
             LEFT JOIN pet_owners po ON po.id = p.owner_id
@@ -171,7 +176,7 @@ class ActivityLogController {
                 sr.sterilization_date,
                 NULL, NULL, NULL,
                 CASE WHEN sr.deleted_at IS NULL THEN 'active' ELSE 'archived' END,
-                sr.administered_by, sr.created_at
+                sr.administered_by, sr.created_at, NULL
             FROM sterilization_records sr
             JOIN pets p ON p.id = sr.pet_id
             LEFT JOIN pet_owners po ON po.id = p.owner_id";
@@ -187,7 +192,7 @@ class ActivityLogController {
                 mr.implant_date,
                 NULL, NULL, NULL,
                 CASE WHEN mr.deleted_at IS NULL THEN 'active' ELSE 'archived' END,
-                mr.administered_by, mr.created_at
+                mr.administered_by, mr.created_at, NULL
             FROM microchip_records mr
             JOIN pets p ON p.id = mr.pet_id
             LEFT JOIN pet_owners po ON po.id = p.owner_id";
@@ -212,12 +217,69 @@ class ActivityLogController {
                     s.start_time, s.end_time,
                     CONCAT_WS(', ', s.venue, COALESCE(b.name, s.custom_place)),
                     s.status,
-                    s.created_by, s.created_at
+                    s.created_by, s.created_at, NULL
                 FROM {$table} s
                 LEFT JOIN barangays b ON b.id = s.barangay_id";
         }
 
+        // Walk-in logs (only if the walk_in_logs table exists)
+        if ($this->tableExists('walk_in_logs')) {
+            $parts[] = "SELECT CONCAT('walkin-', w.id),
+                    'record', 'walk_in',
+                    'Logged Walk-in',
+                    w.visitor_name,
+                    NULL, NULL, NULL, NULL, NULL,
+                    DATE(w.visited_at),
+                    TIME(w.visited_at), NULL,
+                    CASE WHEN w.owner_type = 'city_vet' THEN 'City Vet Office' ELSE NULL END,
+                    'active',
+                    w.recorded_by, w.created_at,
+                    CONCAT_WS(' - ',
+                        CONCAT('Reason: ', CASE w.reason
+                            WHEN 'vaccination' THEN 'Vaccination'
+                            WHEN 'deworming' THEN 'Deworming'
+                            WHEN 'sterilization' THEN 'Sterilization'
+                            WHEN 'microchip' THEN 'Microchip'
+                            WHEN 'consultation' THEN 'Consultation'
+                            WHEN 'pet_registration' THEN 'Pet Registration'
+                            WHEN 'vet_card' THEN 'Vet Card'
+                            WHEN 'animal_bite' THEN 'Animal Bite'
+                            WHEN 'report_follow_up' THEN 'Report Follow-up'
+                            WHEN 'inquiry' THEN 'Inquiry'
+                            ELSE 'Other' END),
+                        w.reason_details)
+                FROM walk_in_logs w";
+        }
+
+        // System logs (only if the system_logs table exists)
+        if ($this->tableExists('system_logs')) {
+            $parts[] = "SELECT CONCAT('system-', sl.id),
+                    'system', sl.activity_type,
+                    sl.action,
+                    sl.item_name,
+                    NULL, NULL, NULL, NULL, NULL,
+                    DATE(sl.created_at),
+                    NULL, NULL, NULL,
+                    sl.status,
+                    sl.user_id, sl.created_at,
+                    sl.details
+                FROM system_logs sl";
+        }
+
         return implode("\nUNION ALL\n", $parts);
+    }
+
+    private function tableExists($table) {
+        try {
+            $stmt = $this->conn->prepare(
+                "SELECT COUNT(*) FROM information_schema.tables
+                 WHERE table_schema = DATABASE() AND table_name = :t"
+            );
+            $stmt->execute([':t' => $table]);
+            return (int) $stmt->fetchColumn() > 0;
+        } catch (Exception $e) {
+            return false;
+        }
     }
 }
 ?>

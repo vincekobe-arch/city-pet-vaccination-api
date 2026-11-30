@@ -2,6 +2,7 @@
 
 require_once 'config/database.php';
 require_once 'middleware/Auth.php';
+require_once __DIR__ . '/../helpers/system_log.php';
 
 class OfficialController {
     private $conn;
@@ -190,6 +191,8 @@ class OfficialController {
         $official['position'] = 'Barangay Official';
         $official['department'] = null;
         
+        log_system($this->conn, $user_data['user_id'], 'account_created', 'Created Admin Account', system_log_name($this->conn, $user_id), 'Username: ' . $data->username);
+
         echo json_encode([
             'success' => true,
             'message' => 'Official created successfully',
@@ -416,6 +419,8 @@ class OfficialController {
             
             $this->conn->commit();
             
+            log_system($this->conn, $user_data['user_id'], 'account_updated', 'Updated Admin Account', system_log_name($this->conn, $id));
+
             echo json_encode([
                 'success' => true,
                 'message' => 'Official updated successfully'
@@ -474,6 +479,7 @@ class OfficialController {
             
             if ($user_stmt->execute() && $official_stmt->execute() && $user_stmt->rowCount() > 0) {
                 $this->conn->commit();
+                log_system($this->conn, $user_data['user_id'], 'account_deactivated', 'Deactivated Admin Account', system_log_name($this->conn, $id));
                 echo json_encode([
                     'success' => true,
                     'message' => 'Official deactivated successfully'
@@ -512,6 +518,7 @@ class OfficialController {
         
         if ($user_stmt->execute() && $official_stmt->execute() && $user_stmt->rowCount() > 0) {
             $this->conn->commit();
+            log_system($this->conn, $user_data['user_id'], 'account_restored', 'Restored Admin Account', system_log_name($this->conn, $id));
             echo json_encode([
                 'success' => true,
                 'message' => 'Official restored successfully'
@@ -558,6 +565,8 @@ public function resetAdminPassword($id) {
             "UPDATE users SET password = :password, updated_at = CURRENT_TIMESTAMP WHERE id = :id AND role = 'barangay_official'"
         );
         $stmt->execute([':password' => $this->auth->hashPassword($new_password), ':id' => $id]);
+
+        log_system($this->conn, $user_data['user_id'], 'password_reset', 'Reset Admin Password', system_log_name($this->conn, $id), 'Reset to the default password');
 
         echo json_encode([
             'success'  => true,
@@ -649,6 +658,8 @@ public function resetAdminPassword($id) {
         $update->bindParam(':password', $hashed);
         $update->bindParam(':id', $user_data['user_id']);
         $update->execute();
+
+        log_system($this->conn, $user_data['user_id'], 'password_changed', 'Changed Own Password');
 
         echo json_encode(['success' => true, 'message' => 'Password changed successfully']);
     } catch (Exception $e) {

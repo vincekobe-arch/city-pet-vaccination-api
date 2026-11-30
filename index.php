@@ -143,13 +143,21 @@ try {
     else if (strpos($uri, '/reports') === 0) {
         require_once __DIR__ . '/routes/report.php';
     }
+
+    else if (strpos($uri, '/lost-pets') === 0) {
+        require_once __DIR__ . '/routes/lost_pet.php';
+    }
     
     else if (strpos($uri, '/inventory') === 0) {
-    require_once __DIR__ . '/routes/inventory.php';
+        require_once __DIR__ . '/routes/inventory.php';
     }
 
     else if (strpos($uri, '/microchips') === 0) {
         require_once __DIR__ . '/routes/microchip.php';
+    }
+
+    else if (strpos($uri, '/walk-in-logs') === 0) {
+        require_once __DIR__ . '/routes/walkin_log.php';
     }
 
     else if (strpos($uri, '/activity-logs') === 0) {

@@ -3,6 +3,7 @@
 require_once dirname(__DIR__) . '/config/database.php';
 require_once dirname(__DIR__) . '/middleware/Auth.php';
 require_once dirname(__DIR__) . '/helpers/record_status.php';
+require_once dirname(__DIR__) . '/helpers/system_log.php';
 
 class ClinicController {
     private $conn;
@@ -238,6 +239,8 @@ class ClinicController {
             $get_stmt->bindParam(':user_id', $user_id);
             $get_stmt->execute();
             $clinic = $get_stmt->fetch(PDO::FETCH_ASSOC);
+
+            log_system($this->conn, $user_data['user_id'], 'account_created', 'Created Clinic Account', $data->clinic_name, 'Clinic code: ' . $clinic_code);
 
             echo json_encode([
                 'success' => true,
@@ -944,6 +947,8 @@ class ClinicController {
 
             $this->conn->commit();
 
+            log_system($this->conn, $user_data['user_id'], 'account_updated', 'Updated Clinic Account', system_log_name($this->conn, $id));
+
             echo json_encode([
                 'success' => true,
                 'message' => 'Clinic updated successfully'
@@ -983,6 +988,7 @@ class ClinicController {
 
             if ($user_stmt->execute() && $clinic_stmt->execute() && $user_stmt->rowCount() > 0) {
                 $this->conn->commit();
+                log_system($this->conn, $user_data['user_id'], 'account_deactivated', 'Deactivated Clinic Account', system_log_name($this->conn, $id));
                 echo json_encode([
                     'success' => true,
                     'message' => 'Clinic deactivated successfully'
@@ -1024,6 +1030,7 @@ class ClinicController {
 
             if ($user_stmt->execute() && $clinic_stmt->execute() && $user_stmt->rowCount() > 0) {
                 $this->conn->commit();
+                log_system($this->conn, $user_data['user_id'], 'account_restored', 'Restored Clinic Account', system_log_name($this->conn, $id));
                 echo json_encode([
                     'success' => true,
                     'message' => 'Clinic restored successfully'
@@ -1041,8 +1048,6 @@ class ClinicController {
         }
     }
 
-        // ─── PUT /clinics/reset-password/:id ─────────────────────────────────────
-    // Resets a clinic account's password to the default "clinic123"
         // ─── PUT /clinics/reset-password/:id ─────────────────────────────────────
     // Resets a clinic account's password to its default (Clinicname@number)
     public function resetPassword($id) {
@@ -1072,6 +1077,8 @@ class ClinicController {
                  WHERE id = :id AND role = 'private_clinic'"
             );
             $stmt->execute([':password' => $this->auth->hashPassword($new_password), ':id' => $id]);
+
+            log_system($this->conn, $user_data['user_id'], 'password_reset', 'Reset Clinic Password', system_log_name($this->conn, $id), 'Reset to the default password');
 
             echo json_encode([
                 'success'  => true,
@@ -1128,6 +1135,8 @@ class ClinicController {
             $update->bindParam(':password', $hashed);
             $update->bindParam(':id', $user_data['user_id']);
             $update->execute();
+
+            log_system($this->conn, $user_data['user_id'], 'password_changed', 'Changed Own Password');
 
             echo json_encode(['success' => true, 'message' => 'Password changed successfully']);
         } catch (Exception $e) {

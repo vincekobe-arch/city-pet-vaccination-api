@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../middleware/Auth.php';
+require_once __DIR__ . '/../helpers/system_log.php';
 
 class AuthController {
     private $conn;
@@ -139,6 +140,10 @@ $stmt->execute();
 
             if ($new_count >= $max_attempts) {
                 // Just hit the limit right now
+                if ($user['role'] !== 'pet_owner') {
+                    log_system($this->conn, $user['id'], 'account_locked', 'Account Locked', null,
+                        $max_attempts . ' failed login attempts - locked for 10 minutes', 'locked');
+                }
                 http_response_code(429);
                 echo json_encode([
                     'error'        => 'Too many failed login attempts. Your account is temporarily locked for 10 minutes.',
@@ -197,6 +202,10 @@ $stmt->execute();
         );
         $update_login_stmt->bindParam(':user_id', $user['id']);
         $update_login_stmt->execute();
+
+        if ($user['role'] !== 'pet_owner') {
+            log_system($this->conn, $user['id'], 'login', 'Logged In', null, 'Signed in successfully');
+        }
 
         echo json_encode([
             'success'      => true,
@@ -607,6 +616,9 @@ $stmt->execute();
             $update_stmt->bindParam(':user_id', $user_data['user_id']);
             
             if ($update_stmt->execute()) {
+                if ($user_data['role'] !== 'pet_owner') {
+                    log_system($this->conn, $user_data['user_id'], 'password_changed', 'Changed Own Password');
+                }
                 echo json_encode([
                     'success' => true,
                     'message' => 'Password changed successfully'
