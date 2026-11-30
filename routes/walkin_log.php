@@ -3,6 +3,7 @@
 // Walk-in Logs: records community members who visit the City Vet office (admins) or a private clinic in person.
 //
 //   GET    /walk-in-logs?date=YYYY-MM-DD&search=&reason=   list the logs of one day (default: today)
+//   GET    /walk-in-logs/export?from=YYYY-MM-DD&to=YYYY-MM-DD   all logs of this logbook for CSV export (dates optional)
 //   POST   /walk-in-logs                                   add a log
 //   PUT    /walk-in-logs/{id}                              edit a log
 //   DELETE /walk-in-logs/{id}                              delete a log
@@ -66,7 +67,7 @@ function walkin_body() {
 }
 
 // Validate and clean the form fields; returns [fields, error]
-function walkin_clean(array $d) {
+function walkin_clean(array $d, $ownerType = "") {
     $name = trim((string) ($d['visitor_name'] ?? ''));
     $phone = preg_replace('/\D/', '', (string) ($d['contact_number'] ?? ''));
     $reason = (string) ($d['reason'] ?? '');
@@ -82,10 +83,14 @@ function walkin_clean(array $d) {
         if (!preg_match('/^9\d{9}$/', $phone)) return [null, 'Please enter a valid mobile number (e.g. 912 345 6789).'];
     }
     if (!in_array($reason, WALKIN_REASONS, true)) return [null, 'Please choose the reason for the visit.'];
+    // Deworming is not a walk-in reason for the City Vet office (admins)
+    if ($reason === 'deworming' && $ownerType === 'city_vet') return [null, 'Deworming is not available as a reason for the City Vet office.'];
     if ($reason === 'other' && $details === '') return [null, 'Please describe the reason for the visit.'];
     if (mb_strlen($details) > 255) return [null, 'The details can be up to 255 characters only.'];
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || !strtotime($date)) return [null, 'Please enter a valid date.'];
     if (!preg_match('/^\d{2}:\d{2}$/', $time)) return [null, 'Please enter a valid time.'];
+    // A time typed in by staff must be within office hours (8:00 AM to 5:00 PM)
+    if (isset($d['visit_time']) && ($time < '08:00' || $time > '17:00')) return [null, 'The time of the visit must be between 8:00 AM and 5:00 PM.'];
     $visitedAt = $date . ' ' . $time . ':00';
     if (strtotime($visitedAt) > time() + 60) return [null, 'The visit date and time cannot be in the future.'];
 
@@ -148,9 +153,31 @@ try {
         exit;
     }
 
+    // ---------------- EXPORT (all days) ----------------
+    if ($method === 'GET' && $path === '/walk-in-logs/export') {
+        $sql = "SELECT w.*, CONCAT(u.first_name, ' ', u.last_name) AS recorded_by_name
+                FROM walk_in_logs w
+                LEFT JOIN users u ON u.id = w.recorded_by
+                WHERE " . walkin_scope_sql($ownerType);
+        $from = $_GET['from'] ?? '';
+        $to = $_GET['to'] ?? '';
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) $sql .= " AND w.visited_at >= :from";
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) $sql .= " AND w.visited_at < :to";
+        $sql .= " ORDER BY w.visited_at DESC, w.id DESC LIMIT 20000";
+
+        $stmt = $pdo->prepare($sql);
+        walkin_bind_scope($stmt, $ownerType, $clinicId);
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) $stmt->bindValue(':from', $from . ' 00:00:00');
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) $stmt->bindValue(':to', date('Y-m-d', strtotime($to . ' +1 day')) . ' 00:00:00');
+        $stmt->execute();
+        $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        echo json_encode(['success' => true, 'today' => date('Y-m-d'), 'logs' => $logs, 'count' => count($logs)]);
+        exit;
+    }
+
     // ---------------- CREATE ----------------
     if ($method === 'POST' && $path === '/walk-in-logs') {
-        [$f, $err] = walkin_clean(walkin_body());
+        [$f, $err] = walkin_clean(walkin_body(), $ownerType);
         if ($err) {
             http_response_code(422);
             echo json_encode(['success' => false, 'message' => $err]);
@@ -186,7 +213,7 @@ try {
             echo json_encode(['success' => false, 'message' => 'Log not found']);
             exit;
         }
-        [$f, $err] = walkin_clean(walkin_body());
+        [$f, $err] = walkin_clean(walkin_body(), $ownerType);
         if ($err) {
             http_response_code(422);
             echo json_encode(['success' => false, 'message' => $err]);

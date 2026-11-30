@@ -110,6 +110,7 @@ try {
         }
 
         $species = $_POST['species'] ?? '';
+        $speciesOther = trim(preg_replace('/\s+/', ' ', $_POST['species_other'] ?? ''));
         $name    = trim($_POST['pet_name'] ?? '');
         $breed   = trim($_POST['breed'] ?? '');
         $color   = trim($_POST['color'] ?? '');
@@ -122,6 +123,9 @@ try {
         $lng     = isset($_POST['longitude']) && $_POST['longitude'] !== '' ? (float) $_POST['longitude'] : null;
 
         if (!in_array($species, ['dog', 'cat', 'other'], true)) lost_fail(422, 'Please choose the type of pet.');
+        if ($species === 'other' && ($speciesOther === '' || mb_strlen($speciesOther) > 50)) lost_fail(422, 'Please specify what kind of pet it is (up to 50 characters).');
+        if ($species !== 'other') $speciesOther = '';
+        if (in_array(strtolower($breed), ['other'], true)) lost_fail(422, 'Please specify the breed.');
         if ($name === '' || mb_strlen($name) > 100) lost_fail(422, "Please enter the pet's name (up to 100 characters).");
         if (mb_strlen($breed) > 100) lost_fail(422, 'The breed can be up to 100 characters only.');
         if ($color === '' || mb_strlen($color) > 100) lost_fail(422, "Please enter the pet's color (up to 100 characters).");
@@ -131,6 +135,7 @@ try {
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || !strtotime($date)) lost_fail(422, 'Please enter a valid last seen date.');
         if ($date > date('Y-m-d')) lost_fail(422, 'The last seen date cannot be in the future.');
         if ($lat === null || $lng === null) lost_fail(422, 'Please pin where your pet was last seen.');
+        if (!$brgy) lost_fail(422, "The barangay of the pin wasn't found. Please move the pin a little.");
         if ($address === '') lost_fail(422, 'Please enter where your pet was last seen.');
         if (($_POST['terms_accepted'] ?? '') !== '1') lost_fail(422, 'Please agree that your contact number will be posted publicly.');
 
@@ -149,12 +154,12 @@ try {
         }
 
         $stmt = $pdo->prepare("INSERT INTO lost_pets
-            (user_id, owner_name, species, pet_name, breed, color, contact_number, description, photo,
+            (user_id, owner_name, species, species_other, pet_name, breed, color, contact_number, description, photo,
              last_seen_date, last_seen_address, barangay_id, latitude, longitude, status, terms_accepted_at)
-            VALUES (:uid, :owner, :species, :name, :breed, :color, :phone, :descr, :photo,
+            VALUES (:uid, :owner, :species, :species_other, :name, :breed, :color, :phone, :descr, :photo,
              :date, :address, :brgy, :lat, :lng, 'lost', NOW())");
         $stmt->execute([
-            ':uid' => $userId, ':owner' => $ownerName !== '' ? $ownerName : null, ':species' => $species, ':name' => $name,
+            ':uid' => $userId, ':owner' => $ownerName !== '' ? $ownerName : null, ':species' => $species, ':species_other' => $speciesOther !== '' ? $speciesOther : null, ':name' => $name,
             ':breed' => $breed !== '' ? $breed : null, ':color' => $color, ':phone' => $phone,
             ':descr' => $desc, ':photo' => $photo, ':date' => $date, ':address' => $address,
             ':brgy' => $brgy, ':lat' => $lat, ':lng' => $lng,
