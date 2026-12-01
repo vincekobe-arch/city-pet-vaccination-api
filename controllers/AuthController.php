@@ -283,9 +283,9 @@ $stmt->execute();
             $hashed_password = $this->auth->hashPassword($data->password);
             
             // Insert into users table
-            $user_query = "INSERT INTO users (username, email, password, first_name, last_name, role, phone) 
-                          VALUES (:username, :email, :password, :first_name, :last_name, 'pet_owner', :phone)";
-            
+            $user_query = "INSERT INTO users (username, email, password, first_name, last_name, role, phone, gender) 
+              VALUES (:username, :email, :password, :first_name, :last_name, 'pet_owner', :phone, :gender)";
+
             $user_stmt = $this->conn->prepare($user_query);
             $user_stmt->bindParam(':username', $data->username);
             $user_stmt->bindParam(':email', $data->email);
@@ -293,6 +293,7 @@ $stmt->execute();
             $user_stmt->bindParam(':first_name', $data->first_name);
             $user_stmt->bindParam(':last_name', $data->last_name);
             $user_stmt->bindParam(':phone', $data->phone);
+            $user_stmt->bindParam(':gender', $data->gender);
             
             if (!$user_stmt->execute()) {
                 $this->conn->rollback();
@@ -304,14 +305,15 @@ $stmt->execute();
             $user_id = $this->conn->lastInsertId();
             
             // Insert into pet_owners table
-            $owner_query = "INSERT INTO pet_owners (user_id, first_name, last_name, phone) 
-                           VALUES (:user_id, :first_name, :last_name, :phone)";
-            
+            $owner_query = "INSERT INTO pet_owners (user_id, first_name, last_name, phone, gender) 
+               VALUES (:user_id, :first_name, :last_name, :phone, :gender)";
+
             $owner_stmt = $this->conn->prepare($owner_query);
             $owner_stmt->bindParam(':user_id', $user_id);
             $owner_stmt->bindParam(':first_name', $data->first_name);
             $owner_stmt->bindParam(':last_name', $data->last_name);
             $owner_stmt->bindParam(':phone', $data->phone);
+            $owner_stmt->bindParam(':gender', $data->gender);
             
             if (!$owner_stmt->execute()) {
                 $this->conn->rollback();

@@ -56,9 +56,9 @@ try {
         // Resolve by email OR username, pet_owners only
         $stmt = $conn->prepare(
             "SELECT id, first_name, last_name, email FROM users
-             WHERE (email = ? OR LOWER(username) = ?) AND role = 'pet_owner' AND is_active = 1 LIMIT 1"
+             WHERE (email = ? OR LOWER(username) = ? OR LOWER(secondary_email) = ?) AND role = 'pet_owner' AND is_active = 1 LIMIT 1"
         );
-        $stmt->execute([$identifier, $identifier]);
+        $stmt->execute([$identifier, $identifier, $identifier]);
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
         // Return a clear error if not found
