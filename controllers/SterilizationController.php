@@ -114,7 +114,15 @@ class SterilizationController {
     }
     
     // Check if pet is already marked as sterilized
-    if ($pet_data['sterilized'] == 1) {
+// BUT allow if the only existing record is archived (soft-deleted)
+if ($pet_data['sterilized'] == 1) {
+    $active_check = $this->conn->prepare(
+        "SELECT id FROM sterilization_records WHERE pet_id = :pet_id AND deleted_at IS NULL LIMIT 1"
+    );
+    $active_check->bindParam(':pet_id', $data->pet_id);
+    $active_check->execute();
+
+    if ($active_check->rowCount() > 0) {
         $this->conn->rollBack();
         http_response_code(409);
         echo json_encode([
@@ -126,6 +134,8 @@ class SterilizationController {
         ]);
         return;
     }
+    // All existing records are archived — allow re-recording
+}
     
     // Double-check sterilization records table
     $duplicate_check = "SELECT id, sterilization_date, procedure_type
