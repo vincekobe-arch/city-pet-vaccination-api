@@ -147,7 +147,7 @@ $stmt_delete->execute([$email]);
 // Store verification code with expiry using MySQL's NOW()
 $insert_verification = "INSERT INTO email_verifications 
                        (email, phone, verification_code, expires_at) 
-                       VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 15 MINUTE))";
+                       VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 2 MINUTE))";
 
 $stmt_insert = $conn->prepare($insert_verification);
 $stmt_insert->execute([
