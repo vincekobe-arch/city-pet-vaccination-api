@@ -82,6 +82,8 @@ $middle_name = isset($data->middle_name) && !empty(trim($data->middle_name)) ? t
 $last_name = trim($data->last_name);
 $phone = trim($data->phone);
 $address = isset($data->address) && !empty(trim($data->address)) ? trim($data->address) : null;
+$birthdate = isset($data->birthdate) && !empty(trim($data->birthdate)) ? trim($data->birthdate) : null;
+$gender = isset($data->gender) && !empty(trim($data->gender)) ? trim($data->gender) : null;
     
     error_log("Verifying code for email: $email");
     
@@ -194,8 +196,8 @@ $stmt_user->execute([
         error_log("✅ User created with ID: $user_id");
         
         // Create pet owner record
-$insert_owner = "INSERT INTO pet_owners (user_id, first_name, middle_name, last_name, phone, address) 
-                VALUES (?, ?, ?, ?, ?, ?)";
+$insert_owner = "INSERT INTO pet_owners (user_id, first_name, middle_name, last_name, phone, address, birthdate, gender) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 
 $stmt_owner = $conn->prepare($insert_owner);
 $stmt_owner->execute([
@@ -204,7 +206,9 @@ $stmt_owner->execute([
     $middle_name,
     $last_name,
     $phone,
-    $address
+    $address,
+    $birthdate,
+    $gender
 ]);
         
         error_log("✅ Pet owner record created");
