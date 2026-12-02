@@ -137,11 +137,12 @@ if ($pet_data['sterilized'] == 1) {
     // All existing records are archived — allow re-recording
 }
     
-    // Double-check sterilization records table
-    $duplicate_check = "SELECT id, sterilization_date, procedure_type
-                       FROM sterilization_records 
-                       WHERE pet_id = :pet_id 
-                       LIMIT 1";
+            // Double-check sterilization records table (ignore archived/soft-deleted records)
+            $duplicate_check = "SELECT id, sterilization_date, procedure_type
+                               FROM sterilization_records 
+                               WHERE pet_id = :pet_id 
+                               AND deleted_at IS NULL
+                               LIMIT 1";
     
     $check_stmt = $this->conn->prepare($duplicate_check);
     $check_stmt->bindParam(':pet_id', $data->pet_id);
