@@ -453,7 +453,7 @@ class OwnerController {
             // ── users table ──
             $user_fields  = [];
             $user_params  = [':user_id' => $id];
-            $user_allowed = ['username', 'email', 'first_name', 'last_name', 'phone'];
+            $user_allowed = ['username', 'email', 'first_name', 'last_name', 'phone', 'secondary_email'];
 
             foreach ($user_allowed as $field) {
                 if (isset($data->$field)) {
