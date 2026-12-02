@@ -680,6 +680,8 @@ public function resetAdminPassword($id) {
             $stmt->bindParam(':id', $user_data['user_id']);
             $stmt->execute();
 
+            log_system($this->conn, $user_data['user_id'], 'password_reset', 'Reset Own Password to Default');
+
             echo json_encode(['success' => true, 'message' => 'Password reset to default successfully']);
         } catch (Exception $e) {
             http_response_code(500);

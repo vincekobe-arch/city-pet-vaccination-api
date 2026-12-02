@@ -3,6 +3,7 @@
 require_once 'config/database.php';
 require_once 'middleware/Auth.php';
 require_once 'services/VerificationService.php';
+require_once __DIR__ . '/../helpers/system_log.php';
 
 class OwnerController {
     private $conn;
@@ -514,6 +515,16 @@ class OwnerController {
 
             $this->conn->commit();
 
+            if ($user_data['role'] !== 'pet_owner') {
+                log_system(
+                    $this->conn,
+                    $user_data['user_id'],
+                    'account_updated',
+                    'Updated Pet Owner Account',
+                    system_log_name($this->conn, $id)
+                );
+            }
+
             echo json_encode(['success' => true, 'message' => 'Pet owner updated successfully']);
 
         } catch (Exception $e) {
@@ -998,7 +1009,16 @@ $initial_status = isset($data->is_muntinlupa) && $data->is_muntinlupa === true
                 $stmt->bindValue($key, $val);
             }
 
-            if ($stmt->execute()) {
+           if ($stmt->execute()) {
+                log_system(
+                    $this->conn,
+                    $user_data['user_id'],
+                    'account_updated',
+                    'Updated Pet Owner Verification',
+                    system_log_name($this->conn, $id),
+                    'Status set to: ' . $data->verification_status
+                );
+
                 echo json_encode([
                     'success' => true,
                     'message' => 'Verification status updated to: ' . $data->verification_status
@@ -1050,6 +1070,14 @@ $initial_status = isset($data->is_muntinlupa) && $data->is_muntinlupa === true
             $stmt->bindParam(':owner_id', $id);
 
             if ($stmt->execute() && $stmt->rowCount() > 0) {
+                log_system(
+                    $this->conn,
+                    $user_data['user_id'],
+                    'account_deactivated',
+                    'Deactivated Pet Owner Account',
+                    system_log_name($this->conn, $id)
+                );
+
                 echo json_encode(['success' => true, 'message' => 'Pet owner deactivated successfully']);
             } else {
                 http_response_code(404);

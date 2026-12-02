@@ -473,6 +473,7 @@ $stmt->execute();
             // Update users table
             $user_update_fields = [];
             $user_params = [':user_id' => $user_data['user_id']];
+            $changed_fields = [];
             
             $user_allowed_fields = ['username', 'email', 'first_name', 'last_name', 'phone', 'address'];
             
@@ -480,6 +481,7 @@ $stmt->execute();
                 if (isset($data->$field)) {
                     $user_update_fields[] = "$field = :$field";
                     $user_params[":$field"] = $data->$field;
+                    $changed_fields[] = $field;
                 }
             }
             
@@ -497,6 +499,7 @@ $stmt->execute();
                 }
                 $user_update_fields[] = "password = :password";
                 $user_params[":password"] = $this->auth->hashPassword($data->password);
+                $changed_fields[] = 'password';
             }
             
             if (!empty($user_update_fields)) {
@@ -527,6 +530,19 @@ $stmt->execute();
             }
             
             $this->conn->commit();
+
+            if ($user_data['role'] !== 'pet_owner' && !empty($changed_fields)) {
+                log_system(
+                    $this->conn,
+                    $user_data['user_id'],
+                    'account_updated',
+                    'Updated Own Profile',
+                    system_log_name($this->conn, $user_data['user_id']),
+                    'Changed: ' . implode(', ', array_unique(array_map(function ($f) {
+                        return str_replace('_', ' ', $f);
+                    }, $changed_fields)))
+                );
+            }
             
             echo json_encode([
                 'success' => true,
