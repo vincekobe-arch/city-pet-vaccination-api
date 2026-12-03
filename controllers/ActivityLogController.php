@@ -343,7 +343,8 @@ class ActivityLogController {
                     'account_restored',
                     'password_reset',
                     'password_changed'
-                )";
+                )
+                AND u.role IN ('super_admin', 'barangay_official')";
         }
 
         return implode("\nUNION ALL\n", $parts);
