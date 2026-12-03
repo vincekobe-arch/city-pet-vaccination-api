@@ -301,7 +301,7 @@ class ActivityLogController {
 
         // (walk-in logs intentionally excluded)
 
-        // System logs (only if the system_logs table exists)
+        // System logs — only account and session events; excludes reports, lost pets, walk-ins, etc.
         if ($this->tableExists('system_logs')) {
             $parts[] = "SELECT CONCAT('system-', sl.id),
                     'system', sl.activity_type,
@@ -313,7 +313,17 @@ class ActivityLogController {
                     sl.status,
                     sl.user_id, sl.created_at,
                     sl.details
-                FROM system_logs sl";
+                FROM system_logs sl
+                WHERE sl.activity_type IN (
+                    'login',
+                    'account_locked',
+                    'account_created',
+                    'account_updated',
+                    'account_deactivated',
+                    'account_restored',
+                    'password_reset',
+                    'password_changed'
+                )";
         }
 
         return implode("\nUNION ALL\n", $parts);
