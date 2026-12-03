@@ -334,6 +334,7 @@ class ActivityLogController {
                     sl.user_id, sl.created_at,
                     sl.details
                 FROM system_logs sl
+                JOIN users su ON su.id = sl.user_id
                 WHERE sl.activity_type IN (
                     'login',
                     'account_locked',
@@ -344,7 +345,7 @@ class ActivityLogController {
                     'password_reset',
                     'password_changed'
                 )
-                AND u.role IN ('super_admin', 'barangay_official')";
+                AND su.role IN ('super_admin', 'barangay_official')";
         }
 
         return implode("\nUNION ALL\n", $parts);
