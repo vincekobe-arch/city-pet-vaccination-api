@@ -34,53 +34,48 @@ class ActivityLogController {
         $this->auth->checkRole(['super_admin'], $user_data);
 
         try {
-            $query = "SELECT l.*,
-                        CONCAT(u.first_name, ' ', u.last_name) AS performed_by_name,
-                        u.username AS performed_by_username,
-                        u.role AS performed_by_role,
-                        CASE
-                            WHEN u.role = 'private_clinic' THEN COALESCE(pc.clinic_name, 'Private Clinic')
-                            WHEN u.role = 'super_admin' THEN 'Super Administrator'
-                            ELSE 'City Vet Muntinlupa'
-                        END AS organization,
-                        pc.clinic_code,
-                        (SELECT bo.office_role FROM barangay_officials bo
-                          WHERE bo.user_id = u.id ORDER BY bo.id DESC LIMIT 1) AS office_role
-                      FROM (" . $this->unionQuery() . ") l
+            // $base holds FROM/JOIN/WHERE only — reused for the count, the
+            // category-chip counts, and the paged list, so filters never drift
+            // out of sync between them.
+            $base = " FROM (" . $this->unionQuery() . ") l
                       JOIN users u ON u.id = l.performed_by
                       LEFT JOIN private_clinics pc ON pc.user_id = u.id
-                      WHERE u.role IN ('barangay_official', 'private_clinic', 'super_admin')";
+                      WHERE u.role IN ('barangay_official', 'private_clinic', 'super_admin', 'pet_owner')";
 
             $params = [];
 
-            // Filter: who performed it
             $role = $_GET['role'] ?? '';
             if ($role === 'admin') {
-                $query .= " AND u.role IN ('barangay_official', 'super_admin')";
+                $base .= " AND u.role = 'barangay_official'";
+            } elseif ($role === 'superadmin') {
+                $base .= " AND u.role = 'super_admin'";
             } elseif ($role === 'clinic') {
-                $query .= " AND u.role = 'private_clinic'";
+                $base .= " AND u.role = 'private_clinic'";
+            } elseif ($role === 'owner') {
+                $base .= " AND u.role = 'pet_owner'";
             }
 
-            // Filter: records or events
-            $category = $_GET['category'] ?? '';
-            if (in_array($category, ['record', 'event', 'system'], true)) {
-                $query .= " AND l.category = :category";
-                $params[':category'] = $category;
+            // Activity type filter. Scheduled events are stored with a
+            // "_event" suffix on activity_type, so a plain type like
+            // "vaccination" needs to match either form.
+            $type = $_GET['type'] ?? '';
+            if ($type !== '') {
+                $base .= " AND (l.activity_type = :type OR l.activity_type = :type_event)";
+                $params[':type'] = $type;
+                $params[':type_event'] = $type . '_event';
             }
 
-            // Filter: date added range
             if (!empty($_GET['date_from'])) {
-                $query .= " AND DATE(l.created_at) >= :date_from";
+                $base .= " AND DATE(l.created_at) >= :date_from";
                 $params[':date_from'] = $_GET['date_from'];
             }
             if (!empty($_GET['date_to'])) {
-                $query .= " AND DATE(l.created_at) <= :date_to";
+                $base .= " AND DATE(l.created_at) <= :date_to";
                 $params[':date_to'] = $_GET['date_to'];
             }
 
-            // Filter: search text
             if (!empty($_GET['search'])) {
-                $query .= " AND (CONCAT(u.first_name, ' ', u.last_name) LIKE :s1
+                $base .= " AND (CONCAT(u.first_name, ' ', u.last_name) LIKE :s1
                              OR pc.clinic_name LIKE :s2
                              OR l.item_name LIKE :s3
                              OR l.pet_name LIKE :s4
@@ -95,21 +90,70 @@ class ActivityLogController {
                 }
             }
 
-            $query .= " ORDER BY l.created_at DESC";
-
-            $limit = isset($_GET['limit']) ? intval($_GET['limit']) : 0;
-            if ($limit > 0) {
-                $query .= " LIMIT " . min($limit, 1000);
+            // Category chip counts: reflect every OTHER active filter, but not
+            // the category filter itself, so the tabs always show totals the
+            // person can switch into.
+            $countsStmt = $this->conn->prepare("SELECT l.category, COUNT(*) as cnt" . $base . " GROUP BY l.category");
+            $countsStmt->execute($params);
+            $category_counts = ['record' => 0, 'event' => 0, 'community' => 0, 'system' => 0];
+            foreach ($countsStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $category_counts[$row['category']] = (int) $row['cnt'];
             }
+
+            // Category filter applies to the list (and its total) only.
+            $category = $_GET['category'] ?? '';
+            if (in_array($category, ['record', 'event', 'system', 'community'], true)) {
+                $base .= " AND l.category = :category";
+                $params[':category'] = $category;
+            }
+
+            $totalStmt = $this->conn->prepare("SELECT COUNT(*)" . $base);
+            $totalStmt->execute($params);
+            $total = (int) $totalStmt->fetchColumn();
+
+            // limit=all is used only by the export modal, which needs the
+            // full filtered set rather than one page. Capped so a runaway
+            // filter combination can't pull an unbounded result set.
+            $rawLimit = $_GET['limit'] ?? 10;
+            if ($rawLimit === 'all') {
+                $page = 1;
+                $limit = min($total, 5000);
+                $offset = 0;
+            } else {
+                $page = max(1, intval($_GET['page'] ?? 1));
+                $limit = max(1, min(100, intval($rawLimit)));
+                $offset = ($page - 1) * $limit;
+            }
+
+            $query = "SELECT l.*,
+                        CONCAT(u.first_name, ' ', u.last_name) AS performed_by_name,
+                        u.username AS performed_by_username,
+                        u.role AS performed_by_role,
+                        CASE
+                            WHEN u.role = 'private_clinic' THEN COALESCE(pc.clinic_name, 'Private Clinic')
+                            WHEN u.role = 'super_admin' THEN 'Super Administrator'
+                            WHEN u.role = 'pet_owner' THEN 'Pet Owner'
+                            ELSE 'City Vet Muntinlupa'
+                        END AS organization,
+                        pc.clinic_code,
+                        (SELECT bo.office_role FROM barangay_officials bo
+                          WHERE bo.user_id = u.id ORDER BY bo.id DESC LIMIT 1) AS office_role"
+                      . $base . "
+                      ORDER BY l.created_at DESC
+                      LIMIT {$limit} OFFSET {$offset}";
 
             $stmt = $this->conn->prepare($query);
             $stmt->execute($params);
             $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             echo json_encode([
-                'success' => true,
-                'logs' => $logs,
-                'total' => count($logs)
+                'success'         => true,
+                'logs'            => $logs,
+                'total'           => $total,
+                'page'            => $page,
+                'limit'           => $limit,
+                'total_pages'     => $limit > 0 ? max(1, (int) ceil($total / $limit)) : 1,
+                'category_counts' => $category_counts,
             ]);
 
         } catch (Exception $e) {
@@ -197,6 +241,39 @@ class ActivityLogController {
             JOIN pets p ON p.id = mr.pet_id
             LEFT JOIN pet_owners po ON po.id = p.owner_id";
 
+        // Pet registered (community — pet owner action)
+        $parts[] = "SELECT CONCAT('pet-registered-', p.id),
+                'community', 'pet_registered',
+                'Registered Pet',
+                p.name,
+                p.name, p.registration_number, p.species,
+                CONCAT(po.first_name, ' ', po.last_name),
+                NULL,
+                p.created_at,
+                NULL, NULL, NULL,
+                CASE WHEN p.deleted_at IS NULL THEN 'active' ELSE 'archived' END,
+                po.user_id, p.created_at, NULL
+            FROM pets p
+            LEFT JOIN pet_owners po ON po.id = p.owner_id";
+
+        // Pet updated (community — shows only the most recent edit, no change history)
+        $parts[] = "SELECT CONCAT('pet-updated-', p.id),
+                'community', 'pet_updated',
+                'Updated Pet',
+                p.name,
+                p.name, p.registration_number, p.species,
+                CONCAT(po.first_name, ' ', po.last_name),
+                NULL,
+                p.updated_at,
+                NULL, NULL, NULL,
+                CASE WHEN p.deleted_at IS NULL THEN 'active' ELSE 'archived' END,
+                po.user_id, p.updated_at, NULL
+            FROM pets p
+            LEFT JOIN pet_owners po ON po.id = p.owner_id
+            WHERE p.updated_at > p.created_at";
+
+        // (event registration/cancellation and report submission intentionally excluded)
+
         // Scheduled events
         $schedules = [
             'vaccination_schedules'   => ['vaccination',   'Vaccination'],
@@ -222,34 +299,7 @@ class ActivityLogController {
                 LEFT JOIN barangays b ON b.id = s.barangay_id";
         }
 
-        // Walk-in logs (only if the walk_in_logs table exists)
-        if ($this->tableExists('walk_in_logs')) {
-            $parts[] = "SELECT CONCAT('walkin-', w.id),
-                    'record', 'walk_in',
-                    'Logged Walk-in',
-                    w.visitor_name,
-                    NULL, NULL, NULL, NULL, NULL,
-                    DATE(w.visited_at),
-                    TIME(w.visited_at), NULL,
-                    CASE WHEN w.owner_type = 'city_vet' THEN 'City Vet Office' ELSE NULL END,
-                    'active',
-                    w.recorded_by, w.created_at,
-                    CONCAT_WS(' - ',
-                        CONCAT('Reason: ', CASE w.reason
-                            WHEN 'vaccination' THEN 'Vaccination'
-                            WHEN 'deworming' THEN 'Deworming'
-                            WHEN 'sterilization' THEN 'Sterilization'
-                            WHEN 'microchip' THEN 'Microchip'
-                            WHEN 'consultation' THEN 'Consultation'
-                            WHEN 'pet_registration' THEN 'Pet Registration'
-                            WHEN 'vet_card' THEN 'Vet Card'
-                            WHEN 'animal_bite' THEN 'Animal Bite'
-                            WHEN 'report_follow_up' THEN 'Report Follow-up'
-                            WHEN 'inquiry' THEN 'Inquiry'
-                            ELSE 'Other' END),
-                        w.reason_details)
-                FROM walk_in_logs w";
-        }
+        // (walk-in logs intentionally excluded)
 
         // System logs (only if the system_logs table exists)
         if ($this->tableExists('system_logs')) {
