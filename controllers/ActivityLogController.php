@@ -95,14 +95,14 @@ class ActivityLogController {
             // person can switch into.
             $countsStmt = $this->conn->prepare("SELECT l.category, COUNT(*) as cnt" . $base . " GROUP BY l.category");
             $countsStmt->execute($params);
-            $category_counts = ['record' => 0, 'event' => 0, 'community' => 0, 'system' => 0];
+            $category_counts = ['record' => 0, 'event' => 0, 'community' => 0, 'system' => 0, 'report' => 0];
             foreach ($countsStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
                 $category_counts[$row['category']] = (int) $row['cnt'];
             }
 
             // Category filter applies to the list (and its total) only.
             $category = $_GET['category'] ?? '';
-            if (in_array($category, ['record', 'event', 'system', 'community'], true)) {
+            if (in_array($category, ['record', 'event', 'system', 'community', 'report'], true)) {
                 $base .= " AND l.category = :category";
                 $params[':category'] = $category;
             }
@@ -273,6 +273,26 @@ class ActivityLogController {
             WHERE p.updated_at > p.created_at";
 
         // (event registration/cancellation and report submission intentionally excluded)
+
+        // Reports submitted by pet owners and clinics
+        $parts[] = "SELECT CONCAT('report-', r.id),
+                'report', 'report_submitted',
+                CASE r.report_type
+                    WHEN 'rabies_case'    THEN 'Submitted Rabies Case Report'
+                    WHEN 'animal_bite'    THEN 'Submitted Animal Bite Report'
+                    WHEN 'animal_rescue'  THEN 'Submitted Animal Rescue Report'
+                    ELSE 'Submitted Report'
+                END,
+                r.report_number,
+                NULL, NULL, NULL, NULL, NULL,
+                DATE(r.created_at),
+                NULL, NULL,
+                CONCAT_WS(', ', b.name, r.address),
+                r.status,
+                r.user_id, r.created_at,
+                r.description
+            FROM reports r
+            LEFT JOIN barangays b ON b.id = r.barangay_id";
 
         // Scheduled events
         $schedules = [
