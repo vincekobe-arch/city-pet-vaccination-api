@@ -668,25 +668,33 @@ public function resetAdminPassword($id) {
     }
 }
     public function resetPassword() {
-        $user_data = $this->auth->authenticate();
-        $this->auth->checkRole(['super_admin'], $user_data);
+    $user_data = $this->auth->authenticate();
+    $this->auth->checkRole(['super_admin'], $user_data);
 
-        try {
-            $hashed = $this->auth->hashPassword('password');
-            $stmt = $this->conn->prepare(
-                "UPDATE users SET password = :password, updated_at = CURRENT_TIMESTAMP WHERE id = :id AND role = 'super_admin'"
-            );
-            $stmt->bindParam(':password', $hashed);
-            $stmt->bindParam(':id', $user_data['user_id']);
-            $stmt->execute();
-
-            log_system($this->conn, $user_data['user_id'], 'password_reset', 'Reset Own Password to Default');
-
-            echo json_encode(['success' => true, 'message' => 'Password reset to default successfully']);
-        } catch (Exception $e) {
-            http_response_code(500);
-            echo json_encode(['error' => 'Reset failed: ' . $e->getMessage()]);
+    try {
+        $chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$';
+        $new_password = '';
+        $new_password .= 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[random_int(0, 25)];
+        $new_password .= 'abcdefghijklmnopqrstuvwxyz'[random_int(0, 25)];
+        $new_password .= '0123456789'[random_int(0, 9)];
+        $new_password .= '!@#$'[random_int(0, 3)];
+        for ($i = 0; $i < 8; $i++) {
+            $new_password .= $chars[random_int(0, strlen($chars) - 1)];
         }
+        $new_password = str_shuffle($new_password);
+
+        $stmt = $this->conn->prepare(
+            "UPDATE users SET password = :password, updated_at = CURRENT_TIMESTAMP WHERE id = :id AND role = 'super_admin'"
+        );
+        $stmt->execute([':password' => $this->auth->hashPassword($new_password), ':id' => $user_data['user_id']]);
+
+        log_system($this->conn, $user_data['user_id'], 'password_reset', 'Reset Own Password to Default');
+
+        echo json_encode(['success' => true, 'message' => 'Password reset successfully', 'password' => $new_password]);
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Reset failed: ' . $e->getMessage()]);
     }
+}
 }
 ?>
