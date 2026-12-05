@@ -204,6 +204,7 @@ public function getBatches($id) {
 }
 
 // PUT update a batch - /inventory/batch/update/1
+// PUT update a batch - /inventory/batch/update/1
 public function updateBatch($batchId) {
     if ($_SERVER['REQUEST_METHOD'] !== 'PUT') {
         http_response_code(405);
@@ -214,15 +215,15 @@ public function updateBatch($batchId) {
     $user_data = $this->auth->authenticate();
     $this->auth->checkRole(['super_admin', 'barangay_official'], $user_data);
 
-    $data = json_decode(file_get_contents("php://input"));
+    $data = json_decode(file_get_contents("php://input"), true);
 
     try {
         // If batch_no is being changed, check uniqueness (excluding current batch)
-        if (isset($data->batch_no)) {
+        if (isset($data['batch_no'])) {
             $check = $this->conn->prepare(
                 "SELECT id FROM inventory_batches WHERE batch_no = :batch_no AND id != :id"
             );
-            $check->bindParam(':batch_no', $data->batch_no);
+            $check->bindParam(':batch_no', $data['batch_no']);
             $check->bindParam(':id', $batchId, PDO::PARAM_INT);
             $check->execute();
             if ($check->rowCount() > 0) {
@@ -232,14 +233,78 @@ public function updateBatch($batchId) {
             }
         }
 
+        // If quantity is being reduced, check allocations for vaccination/microchip events
+        if (isset($data['quantity'])) {
+            $newQty = intval($data['quantity']);
+
+            // Get total allocated qty for this batch across future/active events
+            $today = date('Y-m-d');
+            $allocStmt = $this->conn->prepare(
+                "SELECT svb.schedule_id, svb.allocated_qty,
+                        CASE
+                            WHEN EXISTS (SELECT 1 FROM vaccination_schedules vs WHERE vs.id = svb.schedule_id AND vs.status IN ('scheduled','ongoing') AND vs.scheduled_date >= :today1)
+                                THEN 'vaccination'
+                            WHEN EXISTS (SELECT 1 FROM microchip_schedules ms WHERE ms.id = svb.schedule_id AND ms.status IN ('scheduled','ongoing') AND ms.scheduled_date >= :today2)
+                                THEN 'microchip'
+                            ELSE NULL
+                        END as event_type
+                 FROM schedule_vaccine_batches svb
+                 WHERE svb.batch_id = :batch_id
+                 HAVING event_type IS NOT NULL"
+            );
+            $allocStmt->execute([':batch_id' => $batchId, ':today1' => $today, ':today2' => $today]);
+            $allocations = $allocStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $totalAllocated = array_sum(array_column($allocations, 'allocated_qty'));
+
+            if ($newQty < $totalAllocated) {
+                // Build list of affected events with details
+                $affectedEvents = [];
+                foreach ($allocations as $alloc) {
+                    $eventType = $alloc['event_type'];
+                    $table = $eventType === 'vaccination' ? 'vaccination_schedules' : 'microchip_schedules';
+                    $evStmt = $this->conn->prepare(
+                        "SELECT id, title, scheduled_date, start_time, venue, status, max_capacity, current_registrations
+                         FROM {$table} WHERE id = :id"
+                    );
+                    $evStmt->execute([':id' => $alloc['schedule_id']]);
+                    $ev = $evStmt->fetch(PDO::FETCH_ASSOC);
+                    if ($ev) {
+                        $affectedEvents[] = [
+                            'schedule_id'   => $alloc['schedule_id'],
+                            'schedule_type' => $eventType,
+                            'title'         => $ev['title'],
+                            'scheduled_date'=> $ev['scheduled_date'],
+                            'start_time'    => $ev['start_time'],
+                            'venue'         => $ev['venue'],
+                            'status'        => $ev['status'],
+                            'max_capacity'  => $ev['max_capacity'],
+                            'current_registrations' => $ev['current_registrations'],
+                            'allocated_qty' => $alloc['allocated_qty'],
+                        ];
+                    }
+                }
+
+                http_response_code(409);
+                echo json_encode([
+                    'success'         => false,
+                    'error'           => 'batch_allocation_conflict',
+                    'total_allocated' => $totalAllocated,
+                    'new_qty'         => $newQty,
+                    'affected_events' => $affectedEvents,
+                ]);
+                return;
+            }
+        }
+
         $fields = [];
         $params = [':id' => $batchId];
 
         $allowed = ['batch_no', 'quantity', 'expiration_date', 'notes'];
         foreach ($allowed as $f) {
-            if (isset($data->$f)) {
+            if (isset($data[$f])) {
                 $fields[] = "$f = :$f";
-                $params[":$f"] = $data->$f;
+                $params[":$f"] = $data[$f];
             }
         }
 
@@ -267,6 +332,7 @@ public function updateBatch($batchId) {
 }
 
 // DELETE a batch - /inventory/batch/delete/1
+// DELETE a batch - /inventory/batch/delete/1
 public function deleteBatch($batchId) {
     if ($_SERVER['REQUEST_METHOD'] !== 'DELETE') {
         http_response_code(405);
@@ -278,6 +344,80 @@ public function deleteBatch($batchId) {
     $this->auth->checkRole(['super_admin', 'barangay_official'], $user_data);
 
     try {
+        $today = date('Y-m-d');
+
+        // Check if this batch is allocated to any upcoming / ongoing events
+        $allocStmt = $this->conn->prepare(
+            "SELECT svb.schedule_id, svb.allocated_qty,
+                    CASE
+                        WHEN EXISTS (
+                            SELECT 1 FROM vaccination_schedules vs
+                            WHERE vs.id = svb.schedule_id
+                              AND vs.status IN ('scheduled','ongoing')
+                              AND vs.scheduled_date >= :today1
+                        ) THEN 'vaccination'
+                        WHEN EXISTS (
+                            SELECT 1 FROM microchip_schedules ms
+                            WHERE ms.id = svb.schedule_id
+                              AND ms.status IN ('scheduled','ongoing')
+                              AND ms.scheduled_date >= :today2
+                        ) THEN 'microchip'
+                        ELSE NULL
+                    END as event_type
+             FROM schedule_vaccine_batches svb
+             WHERE svb.batch_id = :batch_id
+             HAVING event_type IS NOT NULL"
+        );
+        $allocStmt->execute([
+            ':batch_id' => $batchId,
+            ':today1'   => $today,
+            ':today2'   => $today,
+        ]);
+        $allocations = $allocStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        if (!empty($allocations)) {
+            // Build affected events list
+            $affectedEvents = [];
+            foreach ($allocations as $alloc) {
+                $table  = $alloc['event_type'] === 'vaccination'
+                    ? 'vaccination_schedules'
+                    : 'microchip_schedules';
+                $evStmt = $this->conn->prepare(
+                    "SELECT id, title, scheduled_date, start_time, venue,
+                            status, max_capacity, current_registrations
+                     FROM {$table} WHERE id = :id"
+                );
+                $evStmt->execute([':id' => $alloc['schedule_id']]);
+                $ev = $evStmt->fetch(PDO::FETCH_ASSOC);
+                if ($ev) {
+                    $affectedEvents[] = [
+                        'schedule_id'           => $alloc['schedule_id'],
+                        'schedule_type'         => $alloc['event_type'],
+                        'title'                 => $ev['title'],
+                        'scheduled_date'        => $ev['scheduled_date'],
+                        'start_time'            => $ev['start_time'],
+                        'venue'                 => $ev['venue'],
+                        'status'                => $ev['status'],
+                        'max_capacity'          => $ev['max_capacity'],
+                        'current_registrations' => $ev['current_registrations'],
+                        'allocated_qty'         => $alloc['allocated_qty'],
+                    ];
+                }
+            }
+
+            http_response_code(409);
+            echo json_encode([
+                'success'         => false,
+                'error'           => 'batch_allocation_conflict',
+                'total_allocated' => array_sum(array_column($allocations, 'allocated_qty')),
+                'new_qty'         => 0,
+                'affected_events' => $affectedEvents,
+                'is_delete'       => true,
+            ]);
+            return;
+        }
+
+        // Safe to delete
         $stmt = $this->conn->prepare("DELETE FROM inventory_batches WHERE id = :id");
         $stmt->bindParam(':id', $batchId, PDO::PARAM_INT);
 
