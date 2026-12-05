@@ -40,7 +40,8 @@ class ActivityLogController {
             $base = " FROM (" . $this->unionQuery() . ") l
                       JOIN users u ON u.id = l.performed_by
                       LEFT JOIN private_clinics pc ON pc.user_id = u.id
-                      WHERE u.role IN ('barangay_official', 'private_clinic', 'super_admin', 'pet_owner')";
+                      WHERE u.role IN ('barangay_official', 'private_clinic', 'super_admin', 'pet_owner')
+                        OR l.performed_by = 0";
 
             $params = [];
 
@@ -252,9 +253,10 @@ class ActivityLogController {
                 p.created_at,
                 NULL, NULL, NULL,
                 CASE WHEN p.deleted_at IS NULL THEN 'active' ELSE 'archived' END,
-                po.user_id, p.created_at, NULL
+                COALESCE(po.user_id, 0), p.created_at, NULL
             FROM pets p
-            LEFT JOIN pet_owners po ON po.id = p.owner_id";
+            LEFT JOIN pet_owners po ON po.id = p.owner_id
+            WHERE po.user_id IS NOT NULL";
 
         // Pet updated (community — shows only the most recent edit, no change history)
         $parts[] = "SELECT CONCAT('pet-updated-', p.id),
@@ -267,10 +269,11 @@ class ActivityLogController {
                 p.updated_at,
                 NULL, NULL, NULL,
                 CASE WHEN p.deleted_at IS NULL THEN 'active' ELSE 'archived' END,
-                po.user_id, p.updated_at, NULL
+                COALESCE(po.user_id, 0), p.updated_at, NULL
             FROM pets p
             LEFT JOIN pet_owners po ON po.id = p.owner_id
-            WHERE p.updated_at > p.created_at";
+            WHERE po.user_id IS NOT NULL
+              AND p.updated_at > DATE_ADD(p.created_at, INTERVAL 5 SECOND)";
 
         // (event registration/cancellation and report submission intentionally excluded)
 
