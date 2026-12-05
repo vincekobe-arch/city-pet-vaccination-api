@@ -281,6 +281,40 @@ public function archived() {
     }
 }
 
+// GET inactive pets (owner is deactivated) - /pets/inactive
+public function inactive() {
+    $user_data = $this->auth->authenticate();
+
+    try {
+        $query = "SELECT p.*,
+                    po.user_id as owner_user_id,
+                    CONCAT(u.first_name, ' ', u.last_name) as owner_name,
+                    u.is_active as owner_is_active,
+                    u.updated_at as owner_deactivated_at,
+                    COUNT(DISTINCT vr.id) AS vaccination_count,
+                    COUNT(DISTINCT dr.id) AS deworming_count
+                  FROM pets p
+                  LEFT JOIN pet_owners po ON p.owner_id = po.id
+                  LEFT JOIN users u ON po.user_id = u.id
+                  LEFT JOIN vaccination_records vr ON vr.pet_id = p.id AND vr.deleted_at IS NULL
+                  LEFT JOIN deworming_records dr ON dr.pet_id = p.id
+                  WHERE p.deleted_at IS NULL
+                    AND u.is_active = 0
+                  GROUP BY p.id
+                  ORDER BY u.updated_at DESC";
+
+        $stmt = $this->conn->prepare($query);
+        $stmt->execute();
+        $pets = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        http_response_code(200);
+        echo json_encode(['success' => true, 'pets' => $pets, 'count' => count($pets)]);
+    } catch (PDOException $e) {
+        http_response_code(500);
+        echo json_encode(['success' => false, 'message' => 'Failed to fetch inactive pets: ' . $e->getMessage()]);
+    }
+}
+
     // POST archive pet - /pets/archive/1
 public function archive($id = null) {
     $user_data = $this->auth->authenticate();

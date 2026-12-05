@@ -47,21 +47,22 @@ try {
     $database = new Database();
     $conn = $database->getConnection();
 
-    // ── STEP 1: Send OTP ──────────────────────────────────────
+    // ── STEP 1a: Resolve identifier → show email choices (username) or send directly (email) ──
     if ($data->step === 'send_code') {
         if (empty($data->identifier)) { throw new Exception('Email or username is required'); }
 
         $identifier = strtolower(trim($data->identifier));
 
-        // Resolve by email OR username, pet_owners only
+        // Fetch the account
         $stmt = $conn->prepare(
-            "SELECT id, first_name, last_name, email FROM users
-             WHERE (email = ? OR LOWER(username) = ? OR LOWER(secondary_email) = ?) AND role = 'pet_owner' AND is_active = 1 LIMIT 1"
+            "SELECT id, first_name, last_name, email, secondary_email, username
+             FROM users
+             WHERE (email = ? OR LOWER(username) = ? OR LOWER(secondary_email) = ?)
+               AND role = 'pet_owner' AND is_active = 1 LIMIT 1"
         );
         $stmt->execute([$identifier, $identifier, $identifier]);
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
-        // Return a clear error if not found
         if (!$user) {
             ob_clean();
             http_response_code(404);
@@ -69,14 +70,36 @@ try {
             exit();
         }
 
-        // Use the real email on record, not what the user typed
-        $email = $user['email'];
+        $isUsername = strtolower($user['username']) === $identifier;
+        $isEmail    = $identifier === strtolower($user['email'])
+                   || ($user['secondary_email'] && $identifier === strtolower($user['secondary_email']));
 
-        // Generate 6-digit code
-        $code       = str_pad(rand(0, 999999), 6, '0', STR_PAD_LEFT);
-        $expires_at = date('Y-m-d H:i:s', strtotime('+15 minutes'));
+        // If identifier matched a username → return masked email choices, don't send yet
+        if ($isUsername && !$isEmail) {
+            $mask = function($e) {
+                if (!$e) return null;
+                [$local, $domain] = explode('@', $e);
+                return substr($local, 0, 1) . str_repeat('*', max(1, strlen($local) - 1)) . '@' . $domain;
+            };
+            $choices = [
+                ['label' => 'Primary email',   'masked' => $mask($user['email']),           'real' => $user['email']],
+            ];
+            if (!empty($user['secondary_email'])) {
+                $choices[] = ['label' => 'Backup email', 'masked' => $mask($user['secondary_email']), 'real' => $user['secondary_email']];
+            }
+            ob_clean();
+            echo json_encode([
+                'success'       => true,
+                'choose_email'  => true,
+                'email_choices' => $choices,
+            ]);
+            exit();
+        }
 
-        // Rate limit: max 5 requests per hour
+        // Identifier was an email → send directly to that email
+        $email = $identifier === strtolower($user['email']) ? $user['email'] : $user['secondary_email'];
+
+        // Rate limit
         $rate = $conn->prepare(
             "SELECT COUNT(*) FROM password_resets
              WHERE email = ? AND created_at > DATE_SUB(NOW(), INTERVAL 1 HOUR)"
@@ -88,25 +111,19 @@ try {
             exit();
         }
 
-        // Invalidate old codes
+        $code       = str_pad(rand(0, 999999), 6, '0', STR_PAD_LEFT);
+        $expires_at = date('Y-m-d H:i:s', strtotime('+15 minutes'));
+
         $conn->prepare("UPDATE password_resets SET is_used = 1 WHERE email = ? AND is_used = 0")
              ->execute([$email]);
+        $conn->prepare("INSERT INTO password_resets (email, reset_code, expires_at) VALUES (?, ?, ?)")
+             ->execute([$email, $code, $expires_at]);
 
-        // Insert new code
-        $conn->prepare(
-            "INSERT INTO password_resets (email, reset_code, expires_at) VALUES (?, ?, ?)"
-        )->execute([$email, $code, $expires_at]);
-
-        // Send email (reuse VerificationService mailer)
         $vs   = new VerificationService();
         $name = trim($user['first_name'] . ' ' . $user['last_name']);
         $sent = $vs->sendVerificationEmailWithCode($email, $name, $code);
+        if (!$sent['success']) throw new Exception('Failed to send email: ' . $sent['message']);
 
-        if (!$sent['success']) {
-            throw new Exception('Failed to send email: ' . $sent['message']);
-        }
-
-        // Mask the email for the response: c*******@gmail.com
         [$local, $domain] = explode('@', $email);
         $masked = substr($local, 0, 1) . str_repeat('*', max(1, strlen($local) - 1)) . '@' . $domain;
 
@@ -115,7 +132,64 @@ try {
             'success'      => true,
             'message'      => 'Verification code sent.',
             'masked_email' => $masked,
-            'real_email'   => $email
+            'real_email'   => $email,
+        ]);
+        exit();
+    }
+
+    // ── STEP 1b: User chose an email from the picker → send code ──
+    if ($data->step === 'send_code_to_chosen') {
+        if (empty($data->real_email)) { throw new Exception('Email is required'); }
+
+        $email = strtolower(trim($data->real_email));
+
+        // Verify this email belongs to an active pet_owner
+        $stmt = $conn->prepare(
+            "SELECT id, first_name, last_name FROM users
+             WHERE (email = ? OR secondary_email = ?) AND role = 'pet_owner' AND is_active = 1 LIMIT 1"
+        );
+        $stmt->execute([$email, $email]);
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$user) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'error' => 'Email not found.']);
+            exit();
+        }
+
+        // Rate limit
+        $rate = $conn->prepare(
+            "SELECT COUNT(*) FROM password_resets
+             WHERE email = ? AND created_at > DATE_SUB(NOW(), INTERVAL 1 HOUR)"
+        );
+        $rate->execute([$email]);
+        if ($rate->fetchColumn() >= 5) {
+            http_response_code(429);
+            echo json_encode(['success' => false, 'error' => 'Too many requests. Please try again later.']);
+            exit();
+        }
+
+        $code       = str_pad(rand(0, 999999), 6, '0', STR_PAD_LEFT);
+        $expires_at = date('Y-m-d H:i:s', strtotime('+15 minutes'));
+
+        $conn->prepare("UPDATE password_resets SET is_used = 1 WHERE email = ? AND is_used = 0")
+             ->execute([$email]);
+        $conn->prepare("INSERT INTO password_resets (email, reset_code, expires_at) VALUES (?, ?, ?)")
+             ->execute([$email, $code, $expires_at]);
+
+        $vs   = new VerificationService();
+        $name = trim($user['first_name'] . ' ' . $user['last_name']);
+        $sent = $vs->sendVerificationEmailWithCode($email, $name, $code);
+        if (!$sent['success']) throw new Exception('Failed to send email: ' . $sent['message']);
+
+        [$local, $domain] = explode('@', $email);
+        $masked = substr($local, 0, 1) . str_repeat('*', max(1, strlen($local) - 1)) . '@' . $domain;
+
+        ob_clean();
+        echo json_encode([
+            'success'      => true,
+            'message'      => 'Verification code sent.',
+            'masked_email' => $masked,
+            'real_email'   => $email,
         ]);
         exit();
     }

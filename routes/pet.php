@@ -79,6 +79,11 @@ try {
         $controller->unarchive($matches[1]);
     }
     
+    // GET inactive pets (owner deactivated) - /pets/inactive
+    else if ($method === 'GET' && $uri === '/pets/inactive') {
+        $controller->inactive();
+    }
+
     // GET public pet profile (no login) - /pets/public/{code}
     else if ($method === 'GET' && preg_match('/^\/pets\/public\/([a-f0-9]{12})$/', $uri, $matches)) {
         $controller->publicProfile($matches[1]);

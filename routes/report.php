@@ -491,7 +491,6 @@ if ($request_method === 'PUT' && preg_match('#^/reports/update/(\d+)$#', $uri, $
     $phone_number = isset($data['phone_number']) ? trim($data['phone_number']) : null;
     $description  = isset($data['description'])  ? trim($data['description'])  : null;
 
-    // Updated allowed statuses
     $allowed_statuses = ['pending', 'suspected_rabies', 'positive_rabies', 'ongoing', 'resolved', 'declined'];
 
     if ($status && !in_array($status, $allowed_statuses)) {
@@ -501,21 +500,119 @@ if ($request_method === 'PUT' && preg_match('#^/reports/update/(\d+)$#', $uri, $
     }
 
     try {
+        // Fetch current report so we can compare old status
+        $stmtOld = $pdo->prepare("SELECT status FROM reports WHERE id = ?");
+        $stmtOld->execute([$id]);
+        $oldReport = $stmtOld->fetch(PDO::FETCH_ASSOC);
+        if (!$oldReport) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Report not found']);
+            exit;
+        }
+        $old_status = $oldReport['status'];
+
         $fields = ['updated_at = NOW()'];
         $params = [];
 
-        if ($status)                           { $fields[] = 'status = ?';       $params[] = $status; }
-        if ($admin_notes !== '')               { $fields[] = 'admin_notes = ?';  $params[] = $admin_notes; }
-        if ($address !== null && $address !== '') { $fields[] = 'address = ?';   $params[] = $address; }
-        if ($phone_number !== null && $phone_number !== '') { $fields[] = 'phone_number = ?'; $params[] = $phone_number; }
-        if ($description !== null)             { $fields[] = 'description = ?';  $params[] = $description; }
+        if ($status)                                        { $fields[] = 'status = ?';       $params[] = $status; }
+        if ($admin_notes !== '')                            { $fields[] = 'admin_notes = ?';  $params[] = $admin_notes; }
+        if ($address !== null && $address !== '')           { $fields[] = 'address = ?';       $params[] = $address; }
+        if ($phone_number !== null && $phone_number !== '') { $fields[] = 'phone_number = ?';  $params[] = $phone_number; }
+        if ($description !== null)                          { $fields[] = 'description = ?';   $params[] = $description; }
 
         $params[] = $id;
+        $pdo->prepare("UPDATE reports SET " . implode(', ', $fields) . " WHERE id = ?")->execute($params);
 
-        $stmt = $pdo->prepare("UPDATE reports SET " . implode(', ', $fields) . " WHERE id = ?");
-        $stmt->execute($params);
+        // ── Notifications ────────────────────────────────────────────────────
+        if ($status && $status !== $old_status) {
+            try {
+                require_once __DIR__ . '/../services/ReportNotificationService.php';
+                (new ReportNotificationService())->onStatusChanged($id, $old_status, $status);
+            } catch (\Throwable $e) {
+                error_log("report.php: Notification error - " . $e->getMessage());
+            }
+        }
+        // ─────────────────────────────────────────────────────────────────────
 
         echo json_encode(['success' => true, 'message' => 'Report updated successfully']);
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['success' => false, 'message' => 'Server error: ' . $e->getMessage()]);
+    }
+    exit;
+}
+
+// =============================================
+// GET /reports/archives — All archived (resolved) reports (admin only)
+// =============================================
+if ($request_method === 'GET' && preg_match('#^/reports/archives$#', $uri)) {
+    $user = authenticate();
+    if (!$user || !in_array($user['role'], ['super_admin', 'barangay_official'])) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'Unauthorized']);
+        exit;
+    }
+
+    try {
+        $stmt = $pdo->prepare("
+            SELECT ra.*, b.name AS barangay_name,
+                   u.email AS reporter_email,
+                   CASE
+                     WHEN ra.reporter_name IS NOT NULL AND ra.reporter_name != '' THEN ra.reporter_name
+                     WHEN u.role = 'private_clinic' THEN pc.clinic_name
+                     ELSE CONCAT(u.first_name, ' ', u.last_name)
+                   END AS reporter_display_name,
+                   CASE WHEN u.role = 'private_clinic' THEN 1 ELSE 0 END AS reported_by_clinic
+            FROM report_archives ra
+            LEFT JOIN barangays b       ON ra.barangay_id = b.id
+            LEFT JOIN users u           ON ra.user_id = u.id
+            LEFT JOIN private_clinics pc ON pc.user_id = u.id
+            ORDER BY ra.archived_at DESC
+        ");
+        $stmt->execute();
+        $archives = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($archives as &$row) {
+            $row['images'] = !empty($row['images']) ? json_decode($row['images'], true) : [];
+        }
+        unset($row);
+        echo json_encode(['success' => true, 'archives' => $archives, 'count' => count($archives)]);
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['success' => false, 'message' => 'Server error: ' . $e->getMessage()]);
+    }
+    exit;
+}
+
+// =============================================
+// GET /reports/archives/{id} — Single archive detail (admin only)
+// =============================================
+if ($request_method === 'GET' && preg_match('#^/reports/archives/(\d+)$#', $uri, $matches)) {
+    $user = authenticate();
+    if (!$user || !in_array($user['role'], ['super_admin', 'barangay_official'])) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'Unauthorized']);
+        exit;
+    }
+
+    try {
+        $stmt = $pdo->prepare("
+            SELECT ra.*, b.name AS barangay_name,
+                   u.email AS reporter_email,
+                   CONCAT(u.first_name, ' ', u.last_name) AS reporter_display_name
+            FROM report_archives ra
+            LEFT JOIN barangays b ON ra.barangay_id = b.id
+            LEFT JOIN users u     ON ra.user_id = u.id
+            WHERE ra.id = ?
+        ");
+        $stmt->execute([$matches[1]]);
+        $archive = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$archive) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Archive not found']);
+            exit;
+        }
+        $archive['images'] = !empty($archive['images']) ? json_decode($archive['images'], true) : [];
+        echo json_encode(['success' => true, 'archive' => $archive]);
     } catch (Exception $e) {
         http_response_code(500);
         echo json_encode(['success' => false, 'message' => 'Server error: ' . $e->getMessage()]);

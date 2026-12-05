@@ -331,6 +331,19 @@ if ($isClinic) {
             $query = "UPDATE {$this->table} SET " . implode(', ', $fields) . " WHERE id = ?";
             $stmt  = $this->conn->prepare($query);
             $stmt->execute($params);
+
+            // ── Status-change notifications ───────────────────────────────────
+            if ($status && $status !== $report['status']) {
+                try {
+                    require_once __DIR__ . '/../services/ReportNotificationService.php';
+                    $notifier = new ReportNotificationService();
+                    $notifier->onStatusChanged($id, $report['status'], $status);
+                } catch (\Throwable $e) {
+                    error_log("ReportController: Notification error - " . $e->getMessage());
+                }
+            }
+            // ─────────────────────────────────────────────────────────────────
+
             http_response_code(200);
             echo json_encode(['success' => true, 'message' => 'Report updated successfully']);
         } catch (PDOException $e) {
@@ -481,6 +494,79 @@ $stmt->bindParam(':status',        $auto_status);
             $checkStmt->execute();
         }
         return $reportNumber;
+    }
+        public function archivedReports() {
+        $user_data = $this->auth->authenticate();
+        if (!in_array($user_data['role'], ['super_admin', 'barangay_official'])) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Unauthorized']);
+            return;
+        }
+        try {
+            $query = "SELECT ra.*, b.name AS barangay_name,
+                             u.email AS reporter_email,
+                             CASE
+                               WHEN ra.reporter_name IS NOT NULL AND ra.reporter_name != '' THEN ra.reporter_name
+                               WHEN u.role = 'private_clinic' THEN pc.clinic_name
+                               ELSE CONCAT(u.first_name, ' ', u.last_name)
+                             END AS reporter_display_name,
+                             CASE WHEN u.role = 'private_clinic' THEN 1 ELSE 0 END AS reported_by_clinic
+                      FROM report_archives ra
+                      LEFT JOIN barangays b  ON ra.barangay_id = b.id
+                      LEFT JOIN users u      ON ra.user_id = u.id
+                      LEFT JOIN private_clinics pc ON pc.user_id = u.id
+                      ORDER BY ra.archived_at DESC";
+            $stmt = $this->conn->prepare($query);
+            $stmt->execute();
+            $archives = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($archives as &$row) {
+                $row['images'] = !empty($row['images']) ? json_decode($row['images'], true) : [];
+            }
+            unset($row);
+            http_response_code(200);
+            echo json_encode(['success' => true, 'archives' => $archives, 'count' => count($archives)]);
+        } catch (PDOException $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Failed to fetch archives: ' . $e->getMessage()]);
+        }
+    }
+
+    public function archiveShow($id = null) {
+        $user_data = $this->auth->authenticate();
+        if (!in_array($user_data['role'], ['super_admin', 'barangay_official'])) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Unauthorized']);
+            return;
+        }
+        if (!$id) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Archive ID is required']);
+            return;
+        }
+        try {
+            $query = "SELECT ra.*, b.name AS barangay_name,
+                             u.email AS reporter_email,
+                             CONCAT(u.first_name, ' ', u.last_name) AS reporter_display_name
+                      FROM report_archives ra
+                      LEFT JOIN barangays b ON ra.barangay_id = b.id
+                      LEFT JOIN users u     ON ra.user_id = u.id
+                      WHERE ra.id = :id";
+            $stmt = $this->conn->prepare($query);
+            $stmt->bindParam(':id', $id);
+            $stmt->execute();
+            $archive = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$archive) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'message' => 'Archive not found']);
+                return;
+            }
+            $archive['images'] = !empty($archive['images']) ? json_decode($archive['images'], true) : [];
+            http_response_code(200);
+            echo json_encode(['success' => true, 'archive' => $archive]);
+        } catch (PDOException $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Failed to fetch archive: ' . $e->getMessage()]);
+        }
     }
 }
 ?>
