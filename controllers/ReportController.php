@@ -183,6 +183,47 @@ $stmt = $this->conn->prepare($query);
                 return;
             }
 
+            // ── Duplicate check ──────────────────────────────────────────────
+            if ($latitude !== null && $longitude !== null) {
+                $dupQuery = "SELECT id FROM {$this->table}
+                             WHERE report_type = :report_type
+                               AND status NOT IN ('declined', 'resolved')
+                               AND latitude IS NOT NULL AND longitude IS NOT NULL
+                               AND (6371000 * 2 * ASIN(SQRT(
+                                     POWER(SIN(RADIANS(latitude - :lat) / 2), 2) +
+                                     COS(RADIANS(:lat2)) * COS(RADIANS(latitude)) *
+                                     POWER(SIN(RADIANS(longitude - :lng) / 2), 2)
+                                   ))) <= 100
+                             LIMIT 1";
+                $dupStmt = $this->conn->prepare($dupQuery);
+                $dupStmt->bindParam(':report_type', $report_type);
+                $dupStmt->bindParam(':lat',  $latitude);
+                $dupStmt->bindParam(':lat2', $latitude);
+                $dupStmt->bindParam(':lng',  $longitude);
+                $dupStmt->execute();
+                if ($dupStmt->fetch()) {
+                    http_response_code(422);
+                    echo json_encode(['success' => false, 'message' => 'A report of the same type has already been submitted near this location. Please check existing reports or choose a different location.', 'error_code' => 'DUPLICATE_REPORT']);
+                    return;
+                }
+            } else {
+                $dupQuery = "SELECT id FROM {$this->table}
+                             WHERE report_type = :report_type
+                               AND barangay_id = :barangay_id
+                               AND status NOT IN ('declined', 'resolved')
+                             LIMIT 1";
+                $dupStmt = $this->conn->prepare($dupQuery);
+                $dupStmt->bindParam(':report_type', $report_type);
+                $dupStmt->bindParam(':barangay_id', $barangay_id);
+                $dupStmt->execute();
+                if ($dupStmt->fetch()) {
+                    http_response_code(422);
+                    echo json_encode(['success' => false, 'message' => 'An active report of the same type already exists in this barangay. Please check existing reports or provide a more specific location.', 'error_code' => 'DUPLICATE_REPORT']);
+                    return;
+                }
+            }
+            // ─────────────────────────────────────────────────────────────────
+
             $images_json   = $this->handleImageUploads();
             $report_number = $this->generateReportNumber();
             $status = 'pending';
