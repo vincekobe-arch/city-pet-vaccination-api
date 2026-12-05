@@ -917,6 +917,36 @@ public function unarchive($id = null) {
                 return;
             }
 
+            // Check if pet is registered to any upcoming/ongoing events
+            $eventTables = [
+                ['table' => 'vaccination_schedules',   'type' => 'vaccination'],
+                ['table' => 'sterilization_schedules', 'type' => 'sterilization'],
+                ['table' => 'deworming_schedules',     'type' => 'deworming'],
+                ['table' => 'microchip_schedules',     'type' => 'microchip'],
+                ['table' => 'other_schedules',         'type' => 'other'],
+            ];
+
+            foreach ($eventTables as $event) {
+                $regQuery = "SELECT sr.id FROM schedule_registrations sr
+                            JOIN {$event['table']} s ON sr.schedule_id = s.id
+                            WHERE sr.pet_id = :pet_id
+                              AND sr.schedule_type = :schedule_type
+                              AND sr.status != 'cancelled'
+                              AND s.status IN ('scheduled', 'ongoing')";
+                $regStmt = $this->conn->prepare($regQuery);
+                $regStmt->bindParam(':pet_id', $id);
+                $regStmt->bindValue(':schedule_type', $event['type']);
+                $regStmt->execute();
+                if ($regStmt->rowCount() > 0) {
+                    http_response_code(400);
+                    echo json_encode([
+                        'success' => false,
+                        'message' => 'Cannot remove: Pet is registered to an upcoming or ongoing event'
+                    ]);
+                    return;
+                }
+            }
+
             $query = "UPDATE {$this->table} 
                       SET is_active = 0,
                           deleted_at = CURRENT_TIMESTAMP,
