@@ -1550,6 +1550,35 @@ public function updateRegistration($registration_id) {
             return;
         }
         
+        // Time validation
+        if (!empty($data->start_time) && !empty($data->end_time)) {
+            $startParts = explode(':', $data->start_time);
+            $endParts   = explode(':', $data->end_time);
+            $startTotal = (int)$startParts[0] * 60 + (int)($startParts[1] ?? 0);
+            $endTotal   = (int)$endParts[0]   * 60 + (int)($endParts[1]   ?? 0);
+
+            if ($startTotal < 7 * 60 || $startTotal >= 15 * 60) {
+                http_response_code(422);
+                echo json_encode(['success' => false, 'error' => 'Start time must be between 7:00 AM and 3:00 PM.']);
+                return;
+            }
+            if ($endTotal <= 7 * 60 || $endTotal > 16 * 60) {
+                http_response_code(422);
+                echo json_encode(['success' => false, 'error' => 'End time must be between 7:00 AM and 4:00 PM.']);
+                return;
+            }
+            if ($startTotal >= $endTotal) {
+                http_response_code(422);
+                echo json_encode(['success' => false, 'error' => 'End time must be later than start time.']);
+                return;
+            }
+            if (($endTotal - $startTotal) < 60) {
+                http_response_code(422);
+                echo json_encode(['success' => false, 'error' => 'There must be at least a 1-hour gap between start and end time.']);
+                return;
+            }
+        }
+
         try {
             $this->conn->beginTransaction();
             
@@ -2047,6 +2076,35 @@ if ($stmt->rowCount() > 0) {
         
         $data = json_decode(file_get_contents("php://input"));
         
+        // Time validation
+        if (!empty($data->start_time) && !empty($data->end_time)) {
+            $startParts = explode(':', $data->start_time);
+            $endParts   = explode(':', $data->end_time);
+            $startTotal = (int)$startParts[0] * 60 + (int)($startParts[1] ?? 0);
+            $endTotal   = (int)$endParts[0]   * 60 + (int)($endParts[1]   ?? 0);
+
+            if ($startTotal < 7 * 60 || $startTotal >= 15 * 60) {
+                http_response_code(422);
+                echo json_encode(['success' => false, 'error' => 'Start time must be between 7:00 AM and 3:00 PM.']);
+                return;
+            }
+            if ($endTotal <= 7 * 60 || $endTotal > 16 * 60) {
+                http_response_code(422);
+                echo json_encode(['success' => false, 'error' => 'End time must be between 7:00 AM and 4:00 PM.']);
+                return;
+            }
+            if ($startTotal >= $endTotal) {
+                http_response_code(422);
+                echo json_encode(['success' => false, 'error' => 'End time must be later than start time.']);
+                return;
+            }
+            if (($endTotal - $startTotal) < 60) {
+                http_response_code(422);
+                echo json_encode(['success' => false, 'error' => 'There must be at least a 1-hour gap between start and end time.']);
+                return;
+            }
+        }
+
         try {
             // Determine which table to update
             $table = 'vaccination_schedules';
