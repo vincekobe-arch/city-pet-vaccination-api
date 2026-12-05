@@ -133,7 +133,7 @@ class ActivityLogController {
                         CASE
                             WHEN u.role = 'private_clinic' THEN COALESCE(pc.clinic_name, 'Private Clinic')
                             WHEN u.role = 'super_admin' THEN 'Super Administrator'
-                            WHEN u.role = 'pet_owner' THEN 'Pet Owner'
+                            WHEN u.role = 'pet_owner' THEN 'Community'
                             ELSE 'City Vet Muntinlupa'
                         END AS organization,
                         pc.clinic_code,
