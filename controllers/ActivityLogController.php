@@ -38,10 +38,11 @@ class ActivityLogController {
             // category-chip counts, and the paged list, so filters never drift
             // out of sync between them.
             $base = " FROM (" . $this->unionQuery() . ") l
-                      JOIN users u ON u.id = l.performed_by
+                      LEFT JOIN users u ON u.id = l.performed_by AND l.performed_by > 0
                       LEFT JOIN private_clinics pc ON pc.user_id = u.id
-                      WHERE u.role IN ('barangay_official', 'private_clinic', 'super_admin', 'pet_owner')
-                        OR l.performed_by = 0";
+                      WHERE (u.role IN ('barangay_official', 'private_clinic', 'super_admin', 'pet_owner')
+                        OR l.performed_by = 0
+                        OR u.id IS NULL)";
 
             $params = [];
 
