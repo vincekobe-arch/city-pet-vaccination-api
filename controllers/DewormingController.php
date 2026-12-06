@@ -233,15 +233,17 @@ $stmt->bindParam(':batch_id', $deworming_batch_id_val, PDO::PARAM_INT);
             
             $this->conn->commit();
 
-            // ✅ SEND IMMEDIATE CONFIRMATION EMAIL (after commit, so the record is saved first)
-            try {
-                $reminderService = new ReminderService();
-                $confirmation_result = $reminderService->sendDewormingConfirmation($data->pet_id, $deworming_id);
-                if (!$confirmation_result['success']) {
-                    error_log("DewormingController: Failed to send confirmation - " . $confirmation_result['message']);
+            // ✅ SEND IMMEDIATE CONFIRMATION EMAIL — only for private clinic records
+            if ($user_data['role'] === 'private_clinic') {
+                try {
+                    $reminderService = new ReminderService();
+                    $confirmation_result = $reminderService->sendDewormingConfirmation($data->pet_id, $deworming_id);
+                    if (!$confirmation_result['success']) {
+                        error_log("DewormingController: Failed to send confirmation - " . $confirmation_result['message']);
+                    }
+                } catch (Exception $e) {
+                    error_log("DewormingController: Error sending confirmation email - " . $e->getMessage());
                 }
-            } catch (Exception $e) {
-                error_log("DewormingController: Error sending confirmation email - " . $e->getMessage());
             }
             
             // Fetch the created deworming with details
