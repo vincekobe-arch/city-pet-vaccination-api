@@ -432,7 +432,18 @@ class OwnerController {
                 return;
             }
 
-            if (isset($data->username) || isset($data->email)) {
+                        if (isset($data->username) || isset($data->email)) {
+                $dup_stmt = $this->conn->prepare(
+                    "SELECT id FROM users WHERE (username = ? OR email = ?) AND id != ?"
+                );
+                $dup_stmt->execute([$data->username ?? null, $data->email ?? null, $id]);
+
+                if ($dup_stmt->fetch()) {
+                    http_response_code(400);
+                    echo json_encode(['error' => 'Username or email already exists']);
+                    return;
+                }
+            }
                                     $dup_stmt = $this->conn->prepare(
                         "SELECT po.user_id, u.email, u.secondary_email FROM pet_owners po
                          JOIN users u ON u.id = po.user_id AND u.is_active = 1
@@ -713,34 +724,41 @@ $initial_status = isset($data->is_muntinlupa) && $data->is_muntinlupa === true
                 }
             }
 
-            // Block IDs whose name + birthdate already belong to a semi/fully verified OTHER account
+                        // Find another verified account with the same name + birthdate, and save it for transfer
             if (($result['valid'] ?? false) === true) {
                 $ex      = $result['extracted'] ?? [];
                 $idFirst = strtolower(trim($ex['first_name'] ?? ''));
                 $idLast  = strtolower(trim($ex['last_name']  ?? ''));
                 $idBirth = trim($ex['birthdate'] ?? '');
 
-                // Birthdate is required to tell two people with the same name apart
+                // Clear any old match from a previous scan
+                $this->conn->prepare("DELETE FROM account_transfers WHERE new_user_id = ?")
+                           ->execute([$user_data['user_id']]);
+
                 if ($idFirst !== '' && $idLast !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $idBirth)) {
                     $dup_stmt = $this->conn->prepare(
-                        "SELECT po.id FROM pet_owners po
-                         WHERE po.user_id != :uid
+                        "SELECT po.user_id, u.email, u.secondary_email
+                         FROM pet_owners po
+                         JOIN users u ON u.id = po.user_id AND u.is_active = 1 AND u.role = 'pet_owner'
+                         WHERE po.user_id != ?
                            AND po.verification_status IN ('semi_verified', 'fully_verified')
-                           AND LOWER(TRIM(po.first_name)) = :first
-                           AND LOWER(TRIM(po.last_name))  = :last
-                           AND po.birthdate = :birth
-                         LIMIT 1"
+                           AND LOWER(TRIM(po.first_name)) = ?
+                           AND LOWER(TRIM(po.last_name)) = ?
+                           AND po.birthdate = ?
+                         ORDER BY po.verified_at DESC LIMIT 1"
                     );
-                    $dup_stmt->bindValue(':uid',   $user_data['user_id']);
-                    $dup_stmt->bindValue(':first', $idFirst);
-                    $dup_stmt->bindValue(':last',  $idLast);
-                    $dup_stmt->bindValue(':birth', $idBirth);
-                    $dup_stmt->execute();
+                    $dup_stmt->execute([$user_data['user_id'], $idFirst, $idLast, $idBirth]);
 
-                    if ($dup_stmt->rowCount() > 0) {
+                    if ($old = $dup_stmt->fetch(PDO::FETCH_ASSOC)) {
+                        $this->conn->prepare(
+                            "INSERT INTO account_transfers (new_user_id, old_user_id) VALUES (?, ?)"
+                        )->execute([$user_data['user_id'], $old['user_id']]);
+
+                        $mask = fn($e) => $e ? preg_replace('/(?<=^.{2}).*(?=@)/', '***', $e) : null;
                         $result['duplicate'] = [
-                            'found'   => true,
-                            'message' => 'This name and birthdate are already registered and verified under another account. Each person can only have one verified account. If you believe this is a mistake, please contact your barangay office.'
+                            'found'  => true,
+                            'email'  => $mask($old['email']),
+                            'backup' => $mask($old['secondary_email']),
                         ];
                     }
                 }
