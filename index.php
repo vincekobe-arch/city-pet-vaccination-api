@@ -90,6 +90,10 @@ try {
     else if (strpos($uri, '/pets') === 0) {
         require_once __DIR__ . '/routes/pet.php';
     }
+
+    else if (strpos($uri, '/owners/transfer') === 0) {
+    require_once __DIR__ . '/routes/account_transfer.php';
+    }
     
     // Owner routes
     else if (strpos($uri, '/owners') === 0) {

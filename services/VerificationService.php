@@ -131,6 +131,21 @@ class VerificationService {
             ];
         }
     }
+
+        public function sendTransferCode($email, $name, $code) {
+        try {
+            $this->mailer->clearAddresses();
+            $this->mailer->addAddress($email, $name);
+            $this->mailer->isHTML(false);
+            $this->mailer->Subject = 'Account Transfer Code - PetUnity';
+            $this->mailer->Body = "Someone is asking to move all pets and reports from your PetUnity account to a new account, and deactivate your old one.\n\nCode: $code (expires in 10 minutes)\n\nIf this is not you, do not share this code.";
+            $this->mailer->send();
+            return ['success' => true];
+        } catch (Exception $e) {
+            error_log('Transfer code email error: ' . $e->getMessage());
+            return ['success' => false];
+        }
+    }
     
     public function sendVerificationEmail($email, $name = '') {
         try {
