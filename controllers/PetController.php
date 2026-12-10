@@ -316,12 +316,20 @@ public function inactive() {
 }
 
     // POST archive pet - /pets/archive/1
-public function archive($id = null) {
+    public function archive($id = null) {
     $user_data = $this->auth->authenticate();
 
     if (!$id) {
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'Pet ID is required']);
+        return;
+    }
+
+    $data = json_decode(file_get_contents('php://input'), true);
+    $archive_reason = trim($data['reason'] ?? '');
+    if ($archive_reason === '') {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'A reason is required to archive this pet']);
         return;
     }
 
@@ -384,10 +392,11 @@ public function archive($id = null) {
         }
 
         $query = "UPDATE {$this->table} 
-                  SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+                  SET is_active = 0, archive_reason = :archive_reason, updated_at = CURRENT_TIMESTAMP
                   WHERE id = :id";
         $stmt = $this->conn->prepare($query);
         $stmt->bindParam(':id', $id);
+        $stmt->bindParam(':archive_reason', $archive_reason);
 
         if ($stmt->execute()) {
             http_response_code(200);
@@ -440,7 +449,7 @@ public function unarchive($id = null) {
         }
 
         $query = "UPDATE {$this->table} 
-                  SET is_active = 1, updated_at = CURRENT_TIMESTAMP
+                  SET is_active = 1, archive_reason = NULL, updated_at = CURRENT_TIMESTAMP
                   WHERE id = :id";
         $stmt = $this->conn->prepare($query);
         $stmt->bindParam(':id', $id);
