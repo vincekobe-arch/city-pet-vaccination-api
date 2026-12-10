@@ -224,7 +224,8 @@ $stmt->bindParam(':clinic_batch_id', $clinic_batch_id_val, PDO::PARAM_INT);
             $stmt->bindParam(':notes', $notes);
             
             $stmt->bindParam(':administered_by', $user_data['user_id']);
-            $stmt->bindValue(':dosage', !empty($data->dosage) ? $data->dosage : null);
+            $dosage_val = isset($data->dosage) && $data->dosage !== '' ? $data->dosage : null;
+            $stmt->bindParam(':dosage', $dosage_val);
             
             if (!$stmt->execute()) {
                 throw new Exception('Failed to create vaccination record');
