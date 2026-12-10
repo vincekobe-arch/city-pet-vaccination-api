@@ -177,10 +177,10 @@ public function create() {
             
             // Insert vaccination record
             $query = "INSERT INTO vaccination_records 
-         (pet_id, vaccination_type_id, clinic_item_id, inventory_id, batch_id, clinic_batch_id, vaccination_date, next_due_date, 
+         (dosage, pet_id, vaccination_type_id, clinic_item_id, inventory_id, batch_id, clinic_batch_id, vaccination_date, next_due_date, 
           veterinarian_name, weight, batch_number, notes, administered_by) 
          VALUES 
-         (:pet_id, :vaccination_type_id, :clinic_item_id, :inventory_id, :batch_id, :clinic_batch_id, :vaccination_date, :next_due_date,
+         (:dosage, :pet_id, :vaccination_type_id, :clinic_item_id, :inventory_id, :batch_id, :clinic_batch_id, :vaccination_date, :next_due_date,
           :veterinarian_name, :weight, :batch_number, :notes, :administered_by)";
             
             $stmt = $this->conn->prepare($query);
@@ -224,6 +224,7 @@ $stmt->bindParam(':clinic_batch_id', $clinic_batch_id_val, PDO::PARAM_INT);
             $stmt->bindParam(':notes', $notes);
             
             $stmt->bindParam(':administered_by', $user_data['user_id']);
+            $stmt->bindValue(':dosage', !empty($data->dosage) ? $data->dosage : null);
             
             if (!$stmt->execute()) {
                 throw new Exception('Failed to create vaccination record');
@@ -622,7 +623,7 @@ $stmt->bindParam(':clinic_batch_id', $clinic_batch_id_val, PDO::PARAM_INT);
             $allowed_fields = [
                 'pet_id', 'vaccination_type_id', 'inventory_id', 'batch_id',
                 'vaccination_date', 'next_due_date',
-                'veterinarian_name', 'weight', 'batch_number', 'notes'
+                'veterinarian_name', 'weight', 'batch_number', 'notes', 'dosage'
             ];
 
             $update_fields = [];

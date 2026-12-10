@@ -498,13 +498,14 @@ class ClinicController {
                     "UPDATE vaccination_records
                      SET clinic_item_id = :ci, clinic_batch_id = :cb,
                          vaccination_date = :vd, next_due_date = :ndd,
-                         veterinarian_name = :vn, weight = :w, notes = :n,
+                         veterinarian_name = :vn, weight = :w, dosage = :dos, notes = :n,
                          updated_at = CURRENT_TIMESTAMP
                      WHERE id = :id AND administered_by = :user_id"
                 );
                 $stmt->bindValue(':ci',  $clinic_item_id, PDO::PARAM_INT);
                 $stmt->bindValue(':cb',  $new_batch_id,   PDO::PARAM_INT);
                 $stmt->bindValue(':vd',  $data['vaccination_date']);
+                $stmt->bindValue(':dos', !empty($data['dosage']) ? $data['dosage'] : null);
                 $stmt->bindValue(':ndd', $next_due);
                 $stmt->bindValue(':vn',  $vet_name);
                 $stmt->bindValue(':w',   $weight);

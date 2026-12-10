@@ -38,7 +38,7 @@ class PetController {
 
     // Pagination params
     $page   = max(1, intval($_GET['page']  ?? 1));
-    $limit  = max(1, min(50, intval($_GET['limit'] ?? 5)));
+    $limit  = max(1, min(10000, intval($_GET['limit'] ?? 5)));
     $offset = ($page - 1) * $limit;
 
     try {
