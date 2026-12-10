@@ -33,43 +33,11 @@ class AccountTransferController {
              WHERE t.new_user_id = ?", [$newId])->fetch(PDO::FETCH_ASSOC);
     }
 
-    public function sendCode() {
-        $me = $this->auth->authenticate();
-        $data = json_decode(file_get_contents('php://input'), true);
-        $t = $this->pending($me['user_id']);
-        if (!$t) return $this->fail('No matching account found. Please scan your ID again.', 404);
-
-        $age = $t['age'] === null ? null : (int)$t['age'];
-        $sends = ($age === null || $age > 86400) ? 0 : (int)$t['sends'];
-        if ($age !== null && $age < 60) return $this->fail('Please wait a minute before requesting another code.', 429);
-        if ($sends >= 3) return $this->fail('Too many codes requested. Try again tomorrow.', 429);
-
-        $email = ($data['to'] ?? '') === 'backup' ? $t['secondary_email'] : $t['email'];
-        if (!$email) return $this->fail('No backup email on that account.');
-
-        $code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $this->run(
-            "UPDATE account_transfers SET code_hash = ?, expires_at = DATE_ADD(NOW(), INTERVAL 10 MINUTE),
-                    attempts = 0, sends = ?, last_sent_at = NOW() WHERE new_user_id = ?",
-            [password_hash($code, PASSWORD_DEFAULT), $sends + 1, $me['user_id']]);
-
-        $result = (new VerificationService())->sendTransferCode($email, $t['first_name'], $code);
-        if (!$result['success']) return $this->fail('Could not send the code. Please try again.', 500);
-        echo json_encode(['success' => true]);
-    }
-
     public function confirm() {
         $me = $this->auth->authenticate();
         $newId = $me['user_id'];
-        $data = json_decode(file_get_contents('php://input'), true);
-
-        // Count the attempt first so the 5-try limit can't be skipped
-        $try = $this->run(
-            "UPDATE account_transfers SET attempts = attempts + 1
-             WHERE new_user_id = ? AND attempts < 5 AND expires_at > NOW()", [$newId]);
-        $t = $this->pending($newId);
-        if (!$try->rowCount() || !$t) return $this->fail('Code expired or too many tries. Request a new one.');
-        if (!password_verify((string)($data['code'] ?? ''), $t['code_hash'] ?? '')) return $this->fail('Incorrect code.');
+                $t = $this->pending($newId);
+        if (!$t) return $this->fail('No matching account found. Please scan your ID again.', 404);
 
         $oldId = $t['old_user_id'];
         $ownerSql = "SELECT id FROM pet_owners WHERE user_id = ?";
@@ -95,6 +63,8 @@ class AccountTransferController {
         }
 
         foreach ($petIds as $petId) refresh_pet_qr($this->conn, $petId);
+        try { (new VerificationService())->sendTransferNotice($t['email'], $t['first_name']); }
+        catch (\Throwable $e) { error_log('Transfer notice failed: ' . $e->getMessage()); }
         echo json_encode(['success' => true, 'pets' => count($petIds)]);
     }
 }
