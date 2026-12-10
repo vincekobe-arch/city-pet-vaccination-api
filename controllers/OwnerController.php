@@ -432,7 +432,7 @@ class OwnerController {
                 return;
             }
 
-                        if (isset($data->username) || isset($data->email)) {
+                                    if (isset($data->username) || isset($data->email)) {
                 $dup_stmt = $this->conn->prepare(
                     "SELECT id FROM users WHERE (username = ? OR email = ?) AND id != ?"
                 );
@@ -443,34 +443,6 @@ class OwnerController {
                     echo json_encode(['error' => 'Username or email already exists']);
                     return;
                 }
-            }
-                                    $dup_stmt = $this->conn->prepare(
-                        "SELECT po.user_id, u.email, u.secondary_email FROM pet_owners po
-                         JOIN users u ON u.id = po.user_id AND u.is_active = 1
-                         WHERE po.user_id != ?
-                           AND po.verification_status IN ('semi_verified', 'fully_verified')
-                           AND LOWER(TRIM(po.first_name)) = ?
-                           AND LOWER(TRIM(po.last_name)) = ?
-                           AND po.birthdate = ?
-                         ORDER BY po.verified_at DESC LIMIT 1"
-                    );
-                    $dup_stmt->execute([$user_data['user_id'], $idFirst, $idLast, $idBirth]);
-
-                    if ($old = $dup_stmt->fetch(PDO::FETCH_ASSOC)) {
-                        $this->conn->prepare(
-                            "INSERT INTO account_transfers (new_user_id, old_user_id) VALUES (?, ?)
-                             ON DUPLICATE KEY UPDATE
-                               code_hash = IF(old_user_id = VALUES(old_user_id), code_hash, NULL),
-                               old_user_id = VALUES(old_user_id)"
-                        )->execute([$user_data['user_id'], $old['user_id']]);
-
-                        $mask = fn($e) => $e ? preg_replace('/(?<=^.{2}).*(?=@)/', '***', $e) : null;
-                        $result['duplicate'] = [
-                            'found'  => true,
-                            'email'  => $mask($old['email']),
-                            'backup' => $mask($old['secondary_email']),
-                        ];
-                    }
             }
 
             $this->conn->beginTransaction();
