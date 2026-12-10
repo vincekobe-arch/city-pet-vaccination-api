@@ -22,6 +22,19 @@ class OwnerController {
         $user_data = $this->auth->authenticate();
 
         try {
+                        $where  = '';
+            $search = trim($_GET['search'] ?? '');
+            if ($search !== '') {
+                $like  = $this->conn->quote("%$search%");
+                $where = " AND (CONCAT(u.first_name, ' ', u.last_name) LIKE $like
+                    OR CONCAT(po.first_name, ' ', po.last_name) LIKE $like
+                    OR u.email LIKE $like OR u.username LIKE $like
+                    OR u.phone LIKE $like OR po.phone LIKE $like
+                    OR EXISTS (SELECT 1 FROM pets sp
+                               WHERE sp.owner_id = po.id AND sp.is_active = 1 AND sp.deleted_at IS NULL
+                                 AND (sp.name LIKE $like OR sp.registration_number LIKE $like
+                                      OR sp.microchip_number LIKE $like)))";
+            }
             $query = "SELECT u.id as user_id, u.*, b.name as barangay_name, b.code as barangay_code,
                          po.id                    as pet_owner_id,
                          po.first_name            as po_first_name,
@@ -44,7 +57,7 @@ class OwnerController {
                      LEFT JOIN barangays b     ON u.assigned_barangay_id = b.id
                      LEFT JOIN pets p          ON po.id = p.owner_id AND p.is_active = 1
                      LEFT JOIN vaccination_records vr ON p.id = vr.pet_id
-                     WHERE u.role = 'pet_owner'
+                     WHERE u.role = 'pet_owner' $where
                      GROUP BY u.id
                      ORDER BY u.created_at DESC";
 
@@ -56,7 +69,7 @@ class OwnerController {
             $countStmt = $this->conn->prepare(
                 "SELECT COUNT(DISTINCT u.id) FROM users u
                  LEFT JOIN pet_owners po ON u.id = po.user_id
-                 WHERE u.role = 'pet_owner'"
+                 WHERE u.role = 'pet_owner' $where"
             );
             $countStmt->execute();
             $total = (int)$countStmt->fetchColumn();
@@ -95,6 +108,12 @@ class OwnerController {
     //  GET /owners/user/{user_id}
     // ──────────────────────────────────────────────────────────
     public function getByUserId($user_id) {
+                $user_data = $this->auth->authenticate();
+        if ($user_data['role'] === 'pet_owner' && $user_data['user_id'] != $user_id) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'error' => 'Access denied']);
+            return;
+        }
         try {
             $query = "SELECT po.*,
                          u.username, u.email
