@@ -131,13 +131,13 @@ try {
     }
     
     // Generate verification code
-    $verification_code = str_pad(rand(0, 999999), 6, '0', STR_PAD_LEFT);
+    $verification_code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
 
 // FIXED: Use MySQL's NOW() + INTERVAL instead of PHP date
 // This ensures timezone consistency with the database
 $expires_at = null; // We'll use MySQL's NOW() + INTERVAL in the query
 
-error_log("Generated verification code: $verification_code");
+
 
 // Delete old verification attempts for this email
 $delete_old = "DELETE FROM email_verifications WHERE email = ?";
@@ -157,7 +157,7 @@ $stmt_insert->execute([
     // Note: We removed $expires_at from here - MySQL handles it
 ]);
 
-error_log("✅ Verification code stored: $verification_code for $email");
+
     
     // Use VerificationService to send email
     require_once __DIR__ . '/../services/VerificationService.php';
@@ -185,6 +185,11 @@ error_log("✅ Verification code stored: $verification_code for $email");
         'requires_verification' => true
     ]);
     
+} catch (PDOException $e) {
+    error_log("Registration DB error: " . $e->getMessage());
+    ob_clean();
+    http_response_code(500);
+    echo json_encode(['success' => false, 'error' => 'Something went wrong. Please try again.']);
 } catch (Exception $e) {
     error_log("❌ Registration error: " . $e->getMessage());
     
