@@ -831,15 +831,14 @@ $initial_status = isset($data->is_muntinlupa) && $data->is_muntinlupa === true
             ]
         ]);
 
-                $model = 'gemini-flash-lite-latest'; // free-tier model, ~500 RPD vs ~20 RPD on Flash
-        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key=" . urlencode($apiKey);
-
-        $maxAttempts = 3;
+                        // Try the lite model first, then a backup model if it is overloaded
+        $models = ['gemini-flash-lite-latest', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
         $response = false;
         $httpCode = 0;
         $curlErr  = '';
 
-        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+        foreach ($models as $i => $model) {
+            $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key=" . urlencode($apiKey);
             $ch = curl_init($url);
             curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
@@ -848,25 +847,21 @@ $initial_status = isset($data->is_muntinlupa) && $data->is_muntinlupa === true
                 CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
                 CURLOPT_TIMEOUT        => 45
             ]);
-
             $response = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $curlErr  = curl_error($ch);
             curl_close($ch);
 
-            // 503 = model overloaded, safe to retry after a short pause
-            if ($httpCode === 503 && $attempt < $maxAttempts) {
-                sleep(2 * $attempt); // 2s, then 4s
-                continue;
-            }
-            break;
+            if (!in_array($httpCode, [429, 503])) break;
+            if ($i < count($models) - 1) sleep(2);
         }
 
         if ($response === false) {
             throw new Exception('Request to AI service failed: ' . $curlErr);
         }
         if ($httpCode !== 200) {
-            throw new Exception('AI service returned an error (HTTP ' . $httpCode . '): ' . $response);
+            error_log("Gemini error HTTP $httpCode: $response");
+            throw new Exception('The ID scanner is busy right now. Please wait a minute and upload your ID again.');
         }
 
         $data = json_decode($response, true);
