@@ -209,9 +209,15 @@ $stmt->bindParam(':batch_id', $deworming_batch_id_val, PDO::PARAM_INT);
             }
             
             $deworming_id = $this->conn->lastInsertId();
-            
 
-            
+            // Keep the pet's on-file weight in sync with the latest record
+            if ($weight !== null && $weight !== '') {
+                $update_weight_stmt = $this->conn->prepare("UPDATE pets SET weight = :weight WHERE id = :pet_id");
+                $update_weight_stmt->bindParam(':weight', $weight);
+                $update_weight_stmt->bindParam(':pet_id', $data->pet_id);
+                $update_weight_stmt->execute();
+            }
+
             // Create vet card if doesn't exist
             $check_vet_card = "SELECT id FROM vet_cards WHERE pet_id = :pet_id AND is_active = 1 LIMIT 1";
             $check_stmt = $this->conn->prepare($check_vet_card);
@@ -563,7 +569,14 @@ $stmt->bindParam(':batch_id', $deworming_batch_id_val, PDO::PARAM_INT);
             if (!$stmt->execute($params)) {
                 throw new Exception('Failed to update deworming record');
             }
-            
+
+            // Keep the pet's on-file weight in sync with the latest record
+            if (isset($params[':weight']) && $params[':weight'] !== null && $params[':weight'] !== '') {
+                $update_weight_stmt = $this->conn->prepare("UPDATE pets SET weight = :weight WHERE id = :pet_id");
+                $update_weight_stmt->bindParam(':weight', $params[':weight']);
+                $update_weight_stmt->bindParam(':pet_id', $pet_data['pet_id']);
+                $update_weight_stmt->execute();
+            }
             
             // Update vet card records
             $this->updateVetCardRecords($pet_data['pet_id'], $user_data['user_id']);

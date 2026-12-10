@@ -229,6 +229,14 @@ $stmt->bindParam(':clinic_batch_id', $clinic_batch_id_val, PDO::PARAM_INT);
 
             $microchip_id = $this->conn->lastInsertId();
 
+            // Keep the pet's on-file weight in sync with the latest record
+            if ($weight !== null && $weight !== '') {
+                $update_weight_stmt = $this->conn->prepare("UPDATE pets SET weight = :weight WHERE id = :pet_id");
+                $update_weight_stmt->bindParam(':weight', $weight);
+                $update_weight_stmt->bindParam(':pet_id', $data->pet_id);
+                $update_weight_stmt->execute();
+            }
+
             // Generate QR code data and store it
             $qrData = $this->buildPetQRData($data->pet_id, $data->microchip_number);
             $qrBase64 = $this->generateQRCode($qrData);
@@ -354,6 +362,15 @@ $stmt->bindParam(':clinic_batch_id', $clinic_batch_id_val, PDO::PARAM_INT);
             $stmt = $this->conn->prepare($query);
             if (!$stmt->execute($params)) {
                 throw new Exception('Failed to update microchip record');
+            }
+
+            // Keep the pet's on-file weight in sync with the latest record
+            if (isset($params[':weight']) && $params[':weight'] !== null && $params[':weight'] !== '') {
+                $weight_pet_id = isset($params[':pet_id']) ? $params[':pet_id'] : $existing['pet_id'];
+                $update_weight_stmt = $this->conn->prepare("UPDATE pets SET weight = :weight WHERE id = :pet_id");
+                $update_weight_stmt->bindParam(':weight', $params[':weight']);
+                $update_weight_stmt->bindParam(':pet_id', $weight_pet_id);
+                $update_weight_stmt->execute();
             }
 
             $this->conn->commit();

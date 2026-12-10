@@ -189,14 +189,19 @@ $stmt->bindParam(':administered_by', $user_data['user_id']);
             
             $sterilization_id = $this->conn->lastInsertId();
             
-            // Update pet table - mark as sterilized
+            // Update pet table - mark as sterilized (and keep weight in sync)
+            $has_weight = ($weight !== null && $weight !== '');
             $update_pet = "UPDATE pets SET sterilized = 1, 
                           sterilized_by = :veterinarian_name,
-                          sterilization_date = :sterilization_date
+                          sterilization_date = :sterilization_date"
+                          . ($has_weight ? ", weight = :weight" : "") . "
                           WHERE id = :pet_id";
             $update_stmt = $this->conn->prepare($update_pet);
             $update_stmt->bindParam(':veterinarian_name', $veterinarian_name);
             $update_stmt->bindParam(':sterilization_date', $data->sterilization_date);
+            if ($has_weight) {
+                $update_stmt->bindParam(':weight', $weight);
+            }
             $update_stmt->bindParam(':pet_id', $data->pet_id);
             $update_stmt->execute();
             
@@ -417,6 +422,14 @@ $stmt->bindParam(':administered_by', $user_data['user_id']);
             
             if (!$stmt->execute($params)) {
                 throw new Exception('Failed to update sterilization record');
+            }
+
+            // Keep the pet's on-file weight in sync with the latest record
+            if (isset($params[':weight']) && $params[':weight'] !== null && $params[':weight'] !== '') {
+                $update_weight_stmt = $this->conn->prepare("UPDATE pets SET weight = :weight WHERE id = :pet_id");
+                $update_weight_stmt->bindParam(':weight', $params[':weight']);
+                $update_weight_stmt->bindParam(':pet_id', $pet_data['pet_id']);
+                $update_weight_stmt->execute();
             }
             
             // Update vet card records

@@ -233,6 +233,14 @@ $stmt->bindParam(':clinic_batch_id', $clinic_batch_id_val, PDO::PARAM_INT);
             
             $vaccination_id = $this->conn->lastInsertId();
 
+            // Keep the pet's on-file weight in sync with the latest record
+            if ($weight !== null && $weight !== '') {
+                $update_weight_stmt = $this->conn->prepare("UPDATE pets SET weight = :weight WHERE id = :pet_id");
+                $update_weight_stmt->bindParam(':weight', $weight);
+                $update_weight_stmt->bindParam(':pet_id', $data->pet_id);
+                $update_weight_stmt->execute();
+            }
+
             // Update vet card records (still inside transaction — only updates JSON column, no lock conflict)
             $this->updateVetCardRecords($data->pet_id, $user_data['user_id']);
 
@@ -656,6 +664,14 @@ $stmt->bindParam(':clinic_batch_id', $clinic_batch_id_val, PDO::PARAM_INT);
 
             if (!$stmt->execute($params)) {
                 throw new Exception('Failed to update vaccination record');
+            }
+
+            // Keep the pet's on-file weight in sync with the latest record
+            if (isset($params[':weight']) && $params[':weight'] !== null && $params[':weight'] !== '') {
+                $update_weight_stmt = $this->conn->prepare("UPDATE pets SET weight = :weight WHERE id = :pet_id");
+                $update_weight_stmt->bindParam(':weight', $params[':weight']);
+                $update_weight_stmt->bindParam(':pet_id', $old_rec['pet_id']);
+                $update_weight_stmt->execute();
             }
 
             $this->updateVetCardRecords($old_rec['pet_id'], $user_data['user_id']);
