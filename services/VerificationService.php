@@ -109,7 +109,7 @@ class VerificationService {
             
             // Email body
             $this->mailer->Body = $this->getEmailTemplate($code, $name);
-            $this->mailer->AltBody = "Your verification code is: $code\n\nThis code will expire in 15 minutes.";
+            $this->mailer->AltBody = "Your verification code is: $code\n\nThis code will expire in 2 minutes.\n\nDidn't request this? You can safely ignore this email. No changes will be made to your account unless this code is entered.";
             
             // Send email
             $this->mailer->send();
@@ -154,7 +154,7 @@ class VerificationService {
             
             // Generate new verification code
             $code = $this->generateVerificationCode();
-            $expires_at = date('Y-m-d H:i:s', strtotime('+15 minutes'));
+            $expires_at = date('Y-m-d H:i:s', strtotime('+2 minutes'));
             
             error_log("VerificationService: Generated code: $code");
             
@@ -270,6 +270,8 @@ class VerificationService {
                 .warning strong { color: #e67e22; display: block; margin-bottom: 10px; font-size: 15px; }
                 .warning ul { margin: 10px 0 0 0; padding-left: 20px; color: #555; }
                 .warning li { margin: 8px 0; }
+                .ignore-note { background-color: #f8f9fa; border: 1px solid #dee2e6; border-radius: 4px; padding: 16px 20px; margin: 25px 0; font-size: 14px; color: #555; }
+                .ignore-note strong { color: #2c3e50; }
             </style>
         </head>
         <body>
@@ -280,8 +282,8 @@ class VerificationService {
                 </div>
                 <div class='content'>
                     <h2>Dear $displayName,</h2>
-                    <p>Thank you for registering with PetUnity, your trusted pet care and vaccination management system.</p>
-                    <p>To complete your registration, please use the verification code provided below:</p>
+                    <p>We received a request that needs verification on your PetUnity account.</p>
+                    <p>Please use the verification code provided below to confirm it:</p>
                     
                     <div class='code-box'>
                         <div class='code'>$code</div>
@@ -290,12 +292,17 @@ class VerificationService {
                     <div class='warning'>
                         <strong>Important Notice</strong>
                         <ul>
-                            <li>This verification code will expire in <strong>15 minutes</strong></li>
+                            <li>This verification code will expire in <strong>2 minutes</strong></li>
                             <li>Please do not share this code with anyone</li>
                             <li>If you did not request this verification, please disregard this email</li>
                         </ul>
                     </div>
                     
+                    <div class='ignore-note'>
+                        <strong>Didn't request this?</strong><br>
+                        If you did not request this code, you can safely ignore this email. No changes will be made to your account unless this code is entered. If you keep receiving these emails, we recommend changing your password.
+                    </div>
+
                     <p>Should you require any assistance, please do not hesitate to contact our support team.</p>
                     
                     <p>Respectfully,<br><strong>The PetUnity Team</strong></p>
