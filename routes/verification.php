@@ -9,9 +9,9 @@ header('Content-Type: application/json');
 $request_uri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $request_method = $_SERVER['REQUEST_METHOD'];
 
-// Remove base path
-$base_path = '/city-pet-vaccination-api/verification';
-$uri = str_replace($base_path, '', $request_uri);
+// Take everything after "/verification", whatever the base path is (localhost or live server)
+$uri = preg_replace('#^.*?/verification#', '', $request_uri);
+$uri = rtrim($uri, '/');
 
 $controller = new VerificationController();
 
